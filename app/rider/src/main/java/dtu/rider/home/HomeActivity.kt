@@ -2,12 +2,15 @@ package dtu.rider.home
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -18,6 +21,7 @@ import androidx.core.content.FileProvider
 import dtu.rider.MainActivity
 import dtu.rider.databinding.ActivityHomeBinding
 import dtu.rider.emergency.Profile
+import dtu.rider.ride.MomentRecorder
 import dtu.rider.ride.RideStore
 import dtu.rider.ride.RideSummary
 import dtu.rider.ride.Totals
@@ -29,7 +33,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Landing page: ready checks, Start Ride, totals, and the last rides (play / share / keep / delete). */
+/** Landing page: ready checks, Start Ride, totals, and the last rides (photos / share / keep / delete). */
 class HomeActivity : AppCompatActivity() {
     private lateinit var b: ActivityHomeBinding
     private lateinit var profile: Profile
@@ -82,7 +86,7 @@ class HomeActivity : AppCompatActivity() {
         checks += if ("vehicle.tflite" in assets) "✓ Vehicle model" else "✗ Vehicle model missing (assets/vehicle.tflite)"
         checks += if ("distance_calib.json" in assets) "✓ Distance calibrated" else "• Distance not calibrated (distances are rough)"
         val free = RideStore.freeMb(this)
-        checks += if (free >= 1000) "✓ Storage: %.1f GB free".format(free / 1024f) else "⚠ Storage low (%d MB): video may be skipped".format(free)
+        checks += if (free >= 200) "✓ Storage: %.1f GB free".format(free / 1024f) else "⚠ Storage low (%d MB free)".format(free)
         b.checks.text = checks.joinToString("\n")
 
         val ready = profile.isComplete && Permissions.canRide(this)
@@ -127,34 +131,48 @@ class HomeActivity : AppCompatActivity() {
         else "Ride did not end normally (app closed); data up to that point is saved."
         card.addView(TextView(this).apply { text = stats })
 
+        val photos = MomentRecorder.photos(r.dir)
+        if (photos.isNotEmpty()) {
+            card.addView(TextView(this).apply { text = "Key moments (${photos.size}) · tap to open"; textSize = 12f; setPadding(0, 12, 0, 4) })
+            val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (f in photos) strip.addView(thumbnail(f))
+            card.addView(HorizontalScrollView(this).apply { addView(strip) })
+        }
+
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun button(label: String, onClick: () -> Unit) = Button(this).apply {
             text = label; isAllCaps = false; textSize = 13f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { onClick() }
         }
-        if (r.hasVideo || r.video.exists()) {
-            row1.addView(button("Play video") { playVideo(r) })
-            row1.addView(button("Share video") { share(r.video, "video/mp4") })
-        }
         row1.addView(button("Share data") { shareData(r) })
-        card.addView(row1)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(button(if (r.locked) "Unkeep" else "Keep") {
+        row1.addView(button(if (r.locked) "Unkeep" else "Keep") {
             RideStore.setLocked(r.dir, !r.locked); refresh()
         })
-        row2.addView(button("Delete") { confirmDelete(r) })
-        card.addView(row2)
+        row1.addView(button("Delete") { confirmDelete(r) })
+        card.addView(row1)
         return card
     }
 
     private fun uriFor(f: File): Uri = FileProvider.getUriForFile(this, "$packageName.files", f)
 
-    private fun playVideo(r: RideSummary) {
-        if (!r.video.exists()) { Toast.makeText(this, "No video for this ride", Toast.LENGTH_SHORT).show(); return }
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(r.video), "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /** Small preview (decoded at 1/4 size); tap opens the photo in the phone's gallery/photo viewer. */
+    private fun thumbnail(f: File): View {
+        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val bmp = try { BitmapFactory.decodeFile(f.absolutePath, opts) } catch (_: Throwable) { null }
+        return ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(220, 165).apply { rightMargin = 8 }
+            contentDescription = f.nameWithoutExtension
+            setOnClickListener { openPhoto(f) }
+        }
+    }
+
+    private fun openPhoto(f: File) {
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(f), "image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try { startActivity(i) } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No video player app found", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No photo viewer app found", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -164,14 +182,14 @@ class HomeActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(i, "Share ${f.name}"))
     }
 
-    /** Zips everything except the video (CSVs, summary, events, pothole map) and shares it. */
+    /** Zips the whole ride folder (CSVs, summary, fusion events, pothole map, photos) and shares it. */
     private fun shareData(r: RideSummary) {
         val outDir = File(cacheDir, "share").apply { mkdirs() }
         val zip = File(outDir, "${r.dir.name}_data.zip")
         try {
             ZipOutputStream(zip.outputStream()).use { z ->
-                r.dir.listFiles()?.filter { it.isFile && it.name != RideStore.VIDEO }?.forEach { f ->
-                    z.putNextEntry(ZipEntry("${r.dir.name}/${f.name}"))
+                r.dir.walkTopDown().filter { it.isFile }.forEach { f ->
+                    z.putNextEntry(ZipEntry("${r.dir.name}/${f.relativeTo(r.dir).path}"))
                     f.inputStream().use { it.copyTo(z) }
                     z.closeEntry()
                 }
@@ -183,7 +201,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(r: RideSummary) {
-        val msg = if (r.locked) "This ride is kept as evidence. Delete its video and data permanently?" else "Delete this ride's video and data?"
+        val msg = if (r.locked) "This ride is kept as evidence. Delete its photos and data permanently?" else "Delete this ride's photos and data?"
         AlertDialog.Builder(this)
             .setTitle("Delete ride")
             .setMessage(msg)

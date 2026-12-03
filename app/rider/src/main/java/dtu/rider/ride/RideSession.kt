@@ -55,7 +55,7 @@ class RideSession(val dir: File) {
     }
 
     /** Writes potholes.kml and summary.json, updates the running totals, and returns the summary. */
-    fun finish(context: Context, fusion: FusionEngine, hasVideo: Boolean, locked: Boolean): RideSummary {
+    fun finish(context: Context, fusion: FusionEngine, moments: Int, locked: Boolean): RideSummary {
         finished = true
         try { eventsOut.close() } catch (_: java.io.IOException) { }
         writeKml(File(dir, "potholes.kml"))
@@ -64,7 +64,7 @@ class RideSession(val dir: File) {
             dir, startMs, System.currentTimeMillis(), distanceM, maxSpeedMps,
             potholeAlerts.get(), fusion.count(FusionEngine.Type.CONFIRMED_POTHOLE),
             fusion.count(FusionEngine.Type.UNCONFIRMED_SIGHTING), fusion.count(FusionEngine.Type.UNSEEN_JOLT),
-            vehicleWarnings.get(), signsShown.get(), crashAlerts.get(), locked, hasVideo, true,
+            vehicleWarnings.get(), signsShown.get(), crashAlerts.get(), locked, moments, true,
         )
         RideStore.write(s)
         Totals(context).add(s)

@@ -22,14 +22,16 @@ Without a model the app still starts and shows a message; sensors and recording 
 ## What it does today
 
 - **Home screen**: ready checks (contacts, permissions, models, calibration, storage), **Start Ride**,
-  lifetime totals, and the last rides with Play video / Share video / Share data / Keep / Delete.
+  lifetime totals, and the last rides with key-moment photos, Share data / Keep / Delete.
 - **Setup (required before the first ride)**: rider name, 1-3 emergency contacts, test SMS, and an
   explanation of each permission.
 - **Ride screen** (opens with Start Ride, closes with **End Ride** or Back): rear camera with detection
-  boxes (CameraX + LiteRT, GPU if available). Every ride automatically saves video (720p, no audio),
-  IMU (~50 Hz), GPS (1 Hz), detections, vehicle tracks, pothole fusion events, a pothole map (KML) and
-  a summary into `Android/data/dtu.rider/files/rides/ride_<time>/`. The 3 newest rides are kept;
+  boxes (CameraX + LiteRT, GPU if available). Every ride automatically saves IMU (~50 Hz), GPS (1 Hz),
+  detections, vehicle tracks, pothole fusion events, a pothole map (KML), a summary, and **photos of
+  key moments** into `Android/data/dtu.rider/files/rides/ride_<time>/`. The 10 newest rides are kept;
   rides with a crash alert are locked until deleted. A summary is shown when the ride ends.
+- **Key moments (no video)**: a photo of each confirmed pothole (best sighting before the jolt), each
+  close-vehicle warning, and the 15 s before a crash countdown (`moments/`, `moments.csv`).
 - **Potholes (Module 1)**: warning when a pothole sits in the dashed path zone in 2 of the last 3 frames.
 - **Pothole fusion**: a sighting is confirmed when the IMU feels the jolt; confirmed potholes get a
   severity and go on the ride's map (`docs/decisions.md` #28).
@@ -52,7 +54,7 @@ Without a model the app still starts and shows a message; sensors and recording 
 - `accident/`: crash rule
 - `signs/`: sign panel and GPS-based removal
 - `home/`: home screen, setup screen, permission list
-- `ride/`: ride folder storage (keep 3, locks), per-ride counters, summary and totals
+- `ride/`: ride folder storage (keep 10, locks), per-ride counters, summary and totals, key-moment photos
 - `fusion/`: camera + IMU pothole fusion (pure Kotlin, tested in `eval/kotlin_tests/`)
 - `emergency/`: rider profile (name, 1-3 contacts) and crash SMS
 - `distance/`: distance estimate (mirror of `eval/distance_model.py`), vehicle tracker

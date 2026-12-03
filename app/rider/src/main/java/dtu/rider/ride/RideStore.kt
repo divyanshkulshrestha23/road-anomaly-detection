@@ -10,13 +10,12 @@ import java.util.Locale
 
 /**
  * Ride folders: Android/data/dtu.rider/files/rides/ride_<yyyyMMdd_HHmmss>/
- *   video.mp4, imu.csv, gps.csv, detections.csv, vehicles.csv, fusion_events.csv, potholes.kml,
+ *   moments/ (photos), moments.csv, imu.csv, gps.csv, detections.csv, vehicles.csv, fusion_events.csv, potholes.kml,
  *   device.txt, summary.json, and LOCKED if the ride must be kept (crash evidence or user choice).
  * Keeps the newest [KEEP] unlocked rides; locked rides are only removed by the user.
  */
 object RideStore {
-    const val KEEP = 3
-    const val VIDEO = "video.mp4"
+    const val KEEP = 10      // photos only (no video), so a ride is a few MB
     const val SUMMARY = "summary.json"
     const val LOCK = "LOCKED"
     private const val TAG = "RideStore"

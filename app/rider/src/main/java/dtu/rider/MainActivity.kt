@@ -19,14 +19,6 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.FallbackStrategy
-import androidx.camera.video.FileOutputOptions
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
-import androidx.camera.video.Recorder
-import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
-import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import dtu.rider.accident.CrashDetector
 import dtu.rider.alerts.Alert
@@ -44,6 +36,7 @@ import dtu.rider.fusion.FusionEngine
 import dtu.rider.home.Permissions
 import dtu.rider.pipeline.FrameScheduler
 import dtu.rider.pipeline.PotholeWarning
+import dtu.rider.ride.MomentRecorder
 import dtu.rider.ride.RideSession
 import dtu.rider.ride.RideStore
 import dtu.rider.ride.RideSummary
@@ -51,14 +44,13 @@ import dtu.rider.sensors.SensorLogger
 import dtu.rider.signs.SignBoard
 import dtu.rider.util.CrashReporter
 import dtu.rider.util.PublicStorage
-import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * The ride screen. Opening it starts a ride: camera + detection, sensor/detection logs, ride video,
- * and cross-modal fusion. "End Ride" (or Back) stops everything, writes the summary, keeps the last
- * rides (see RideStore) and returns to the home screen.
+ * The ride screen. Opening it starts a ride: camera + detection, sensor/detection logs, cross-modal
+ * pothole fusion and photos of key moments (MomentRecorder). "End Ride" (or Back) stops everything,
+ * writes the summary, keeps the last rides (see RideStore) and returns to the home screen.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -84,10 +76,8 @@ class MainActivity : AppCompatActivity() {
     // Ride
     private lateinit var session: RideSession
     private lateinit var fusion: FusionEngine
+    private lateinit var moments: MomentRecorder
     private val main = Handler(Looper.getMainLooper())
-    private var videoCapture: VideoCapture<Recorder>? = null
-    private var recording: Recording? = null
-    @Volatile private var videoRecording = false
     @Volatile private var ending = false
     private var completed = false
     @Volatile private var keepAsEvidence = false
@@ -121,14 +111,21 @@ class MainActivity : AppCompatActivity() {
         RideStore.list(this).filter { !it.locked }.drop(RideStore.KEEP - 1).forEach { RideStore.delete(it.dir) }
         val dir = RideStore.newRideDir(this)
         session = RideSession(dir)
-        fusion = FusionEngine(listener = { e -> session.onFusionEvent(e) })
+        moments = MomentRecorder(dir)
+        fusion = FusionEngine(listener = { e ->
+            session.onFusionEvent(e)
+            if (e.type == FusionEngine.Type.CONFIRMED_POTHOLE) moments.onPotholeConfirmed(e)
+        })
         sensors.startRecording(dir)
 
         crash = CrashDetector(sensors, { state, msg ->
             runOnUiThread {
                 Log.i(TAG, "Crash detector: $state $msg")
                 when (state) {
-                    CrashDetector.State.CONFIRMING -> alerts.post(Alert(AlertLevel.CRASH, msg, "crash_$state"))
+                    CrashDetector.State.CONFIRMING -> {
+                        alerts.post(Alert(AlertLevel.CRASH, msg, "crash_$state"))
+                        moments.onCrash(System.currentTimeMillis(), "crash check: $msg")
+                    }
                     CrashDetector.State.ALERT -> onCrashAlert()
                     else -> Unit
                 }
@@ -230,52 +227,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Ride video (no audio). Skipped if storage is low or the camera can't run three streams.
-            val vc: VideoCapture<Recorder>? = if (RideStore.freeMb(this) >= MIN_FREE_MB_FOR_VIDEO) {
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
-                    .setTargetVideoEncodingBitRate(VIDEO_BITRATE)
-                    .build()
-                VideoCapture.withOutput(recorder).also { it.targetRotation = rotation }
-            } else null
-
             provider.unbindAll()
-            var withVideo = false
-            if (vc != null) {
-                try {
-                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, vc)
-                    withVideo = true
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Camera cannot record video alongside detection; recording data only", t)
-                    provider.unbindAll()
-                }
-            }
-            if (!withVideo) {
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                val why = if (vc == null) "storage is low" else "this camera can't record while detecting"
-                Toast.makeText(this, "No ride video: $why. Ride data is still recorded.", Toast.LENGTH_LONG).show()
-            } else {
-                videoCapture = vc
-                startVideo()
-            }
+            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
         }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun startVideo() {
-        val vc = videoCapture ?: return
-        if (ending) return
-        val opts = FileOutputOptions.Builder(File(session.dir, RideStore.VIDEO)).build()
-        recording = vc.output.prepareRecording(this, opts).start(ContextCompat.getMainExecutor(this)) { ev ->
-            when (ev) {
-                is VideoRecordEvent.Start -> videoRecording = true
-                is VideoRecordEvent.Finalize -> {
-                    videoRecording = false
-                    if (ev.hasError()) Log.w(TAG, "Video finalized with error ${ev.error}", ev.cause)
-                    if (ending) completeEnd()
-                }
-                else -> Unit
-            }
-        }
     }
 
     private fun onFrame(bmp: Bitmap) {
@@ -299,6 +253,8 @@ class MainActivity : AppCompatActivity() {
         val tMs = System.currentTimeMillis()
 
         val gps = sensors.freshLocation()
+        var bestInPath: Float? = null
+        var closeVehicle: String? = null
         res.road?.let { raw ->
             // Hide implausible sign boxes (speedometer, close-ups) from the overlay as well.
             val dets = raw.filter { !signBoard.isSign(it) || signBoard.plausible(it, w, h) }
@@ -323,9 +279,10 @@ class MainActivity : AppCompatActivity() {
                 if (tMs - lastPotholeCountMs > COUNT_COOLDOWN_MS) { lastPotholeCountMs = tMs; session.potholeAlerts.incrementAndGet() }
             }
             // Fusion: best pothole score in the rider's path this frame (null if none).
-            val best = dets.filter { it.label == "pothole" && FusionEngine.inPath(it.box.left, it.box.top, it.box.right, it.box.bottom, w, h) }
+            bestInPath = dets.filter { it.label == "pothole" && FusionEngine.inPath(it.box.left, it.box.top, it.box.right, it.box.bottom, w, h) }
                 .maxOfOrNull { it.score }
             val fix = currentFix()
+            val best = bestInPath
             main.post { if (!ending) fusion.onRoadFrame(tMs, best, fix) }
             sensors.logDetections(res.frameIndex, res.inferenceMs,
                 dets.map { "${it.classId},${it.label},${"%.3f".format(it.score)},${it.box.left.toInt()},${it.box.top.toInt()},${it.box.right.toInt()},${it.box.bottom.toInt()}" },
@@ -341,6 +298,7 @@ class MainActivity : AppCompatActivity() {
             lastTracks = tracks
             collision.check(tracks, w)?.let { t ->
                 alerts.post(Alert(AlertLevel.COLLISION, "VEHICLE AHEAD %.0f m".format(t.z), "collision"))
+                closeVehicle = "%s at %.1f m, closing %.1f m/s%s".format(t.label, t.z, t.closingMps, t.ttcS?.let { ", TTC %.1f s".format(it) } ?: "")
                 if (tMs - lastVehicleCountMs > COUNT_COOLDOWN_MS) { lastVehicleCountMs = tMs; session.vehicleWarnings.incrementAndGet() }
             }
             sensors.logVehicles(res.frameIndex, tracks.map { t ->
@@ -354,7 +312,9 @@ class MainActivity : AppCompatActivity() {
             val ttc = t.ttcS?.let { " TTC %.1fs".format(it) } ?: ""
             Detection(100, "${t.label} %.0fm$ttc".format(t.z), 1f, t.box)
         }
-        binding.overlay.update(lastRoad + vehicleBoxes, w, h, potholeWarning.pathZone(w, h))
+        val shown = lastRoad + vehicleBoxes
+        binding.overlay.update(shown, w, h, potholeWarning.pathZone(w, h))
+        moments.onFrame(tMs, bmp, shown, bestInPath, closeVehicle, gps?.latitude, gps?.longitude)
 
         val speedKmh = when {
             gps == null && sensors.lastLocation != null -> "GPS stale"
@@ -363,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         }
         val gpu = if (detector?.usingGpu == true) "GPU" else "CPU"
         val elapsed = (tMs - session.startMs) / 1000
-        val rec = (if (videoRecording) "● REC" else "● DATA") + " %d:%02d".format(elapsed / 60, elapsed % 60)
+        val rec = "● RIDE %d:%02d · %d photos".format(elapsed / 60, elapsed % 60, moments.count)
         runOnUiThread {
             binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s%s".format(
                 fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, rec,
@@ -375,26 +335,18 @@ class MainActivity : AppCompatActivity() {
         if (ending) return
         AlertDialog.Builder(this)
             .setTitle("End ride?")
-            .setMessage("Video and ride data will be saved.")
+            .setMessage("Ride data and photos will be saved.")
             .setPositiveButton("End ride") { _, _ -> endRide() }
             .setNegativeButton("Keep riding", null)
             .show()
     }
 
-    /** Stops video (its Finalize event completes the ride) and everything else. */
     private fun endRide() {
         if (ending) return
         ending = true
         binding.endRide.isEnabled = false
         binding.endRide.text = "Saving..."
-        val rec = recording
-        recording = null
-        if (rec != null) {
-            rec.stop()
-            main.postDelayed({ completeEnd() }, 5000)   // in case Finalize never arrives
-        } else {
-            completeEnd()
-        }
+        completeEnd()
     }
 
     private fun completeEnd(showSummary: Boolean = true) {
@@ -414,8 +366,8 @@ class MainActivity : AppCompatActivity() {
     private fun finishRide(): RideSummary {
         sensors.stopRecording()
         fusion.finish(System.currentTimeMillis())
-        val video = File(session.dir, RideStore.VIDEO)
-        val s = session.finish(this, fusion, video.exists() && video.length() > 0, keepAsEvidence)
+        moments.close()
+        val s = session.finish(this, fusion, moments.count, keepAsEvidence)
         RideStore.prune(this)
         return s
     }
@@ -427,7 +379,7 @@ class MainActivity : AppCompatActivity() {
         append("Vehicle warnings: ${s.vehicleWarnings}\n")
         append("Road signs: ${s.signsShown}\n")
         if (s.crashAlerts > 0) append("Crash alerts: ${s.crashAlerts} (ride kept as evidence)\n")
-        append(if (s.hasVideo) "\nVideo saved." else "\nNo video for this ride (data only).")
+        append("\nPhotos of key moments: ${s.moments}")
     }
 
     /** Portrait and landscape both work: the activity is not recreated, only the camera rotation updates. */
@@ -437,7 +389,6 @@ class MainActivity : AppCompatActivity() {
         val rotation = binding.root.display?.rotation ?: Surface.ROTATION_0
         preview?.targetRotation = rotation
         analysis?.targetRotation = rotation
-        videoCapture?.targetRotation = rotation
         // The phone's "upright" changed, so the crash detector's tilt reference must be re-learned (~3 s).
         crash.recalibrate()
     }
@@ -446,8 +397,6 @@ class MainActivity : AppCompatActivity() {
         // If the ride was not ended with the button (app closed, system kill), still save what we have.
         if (::session.isInitialized && !completed) {
             ending = true
-            try { recording?.stop() } catch (_: Throwable) { }
-            recording = null
             completed = true
             try { finishRide() } catch (t: Throwable) { Log.e(TAG, "Could not finish ride on destroy", t) }
         }
@@ -461,8 +410,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "RiderAssist"
-        private const val VIDEO_BITRATE = 2_500_000          // ~19 MB per minute of 720p video
-        private const val MIN_FREE_MB_FOR_VIDEO = 500L
         private const val COUNT_COOLDOWN_MS = 4000L           // one alert counted per 4 s, like the on-screen cooldown
     }
 }

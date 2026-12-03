@@ -32,7 +32,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:keepScreenOn="true" />
 
-        <!-- Lets the video player and share targets read ride files. -->
+        <!-- Lets the photo viewer and share targets read ride files. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -10,19 +10,19 @@ Rider Assist runs on an Android phone mounted on a two-wheeler. Everything runs 
 
 | Part | Status |
 |---|---|
-| **Home screen** | Ready checks, **Start Ride**, totals, last 3 rides (play / share / keep / delete). |
+| **Home screen** | Ready checks, **Start Ride**, totals, last 10 rides with photos of key moments (share / keep / delete). |
 | **Setup** | Required once: your name + 1-3 emergency contacts, test SMS, permissions. |
 | **Module 1: Potholes and cracks** | Boxes + "POTHOLE AHEAD" when a pothole is in your path. **New:** each pothole sighting is checked against the phone's motion sensor; if you feel the jolt, it is "confirmed" and put on a map of the ride. |
 | **Module 2: Road signs** | Shared model (potholes + signs). Green panel until you pass the sign. |
 | **Module 3: Vehicle distance** | Distance + time-to-collision, "VEHICLE AHEAD". **Not calibrated yet.** |
 | **Module 4: Accident detection** | Tilt + speed drop + stillness, 20 s cancel countdown, then SMS to all contacts. |
-| **Rides** | Every ride saves a video and the data automatically. No Record button any more. |
+| **Rides** | Every ride saves the data and **photos of key moments** automatically: confirmed potholes, close vehicles, and the 15 s before a crash alert. No video, no Record button. |
 | **Snap** | Saves the exact frame the app sees (for distance calibration). |
 
 ## 2. Work still left (final submission 14 Dec)
 
 1. Build and test the new version (section 8).
-2. A 10-minute ride to check FPS stays at 10 or more and video + detection run together.
+2. A 10-minute ride to check FPS stays at 10 or more and the key-moment photos look right.
 3. Distance calibration photos with Snap (Module 3).
 4. Safe crash-rule test (bike laid down slowly while parked).
 5. Report and slides with results.
@@ -98,26 +98,26 @@ Go in this order. Note what you see at each step.
 - Tap **Edit name and emergency contacts**: your details should be filled in.
 
 **Step 2: Short test ride at the desk (5 min)**
-- Tap **Start Ride**. The top bar should show **FPS**, road/veh ms, GPU/CPU, GPS and **● REC 0:05** counting up. If it says **● DATA** instead, the phone can't record video while detecting: tell Divyansh (a toast also explains why).
-- Point the phone at a pothole photo and a traffic photo on a laptop: boxes should appear.
+- Tap **Start Ride**. The top bar should show **FPS**, road/veh ms, GPU/CPU, GPS and **● RIDE 0:05 · 0 photos** counting up.
+- Point the phone at a pothole photo and a traffic photo on a laptop: boxes should appear. (Pothole photos are only saved when the phone also feels a jolt, so expect none at the desk. Moving the phone quickly towards a traffic photo may trigger "VEHICLE AHEAD" and a photo.)
 - Rotate the phone: the view should follow without restarting.
 - Tap **Snap**: "Saved to Pictures/RiderAssist/...".
 - Tap **End Ride** → **End ride**. A "Ride saved" summary appears; tap **Done**.
-- On the home screen the ride appears under **Recent rides**. Tap **Play video**: it should open in the phone's video player. Try **Share data** (sends a zip) and **Keep** (shows 🔒).
-- Do 3 more short rides: only the 3 newest unkept rides should remain; a kept ride stays.
+- On the home screen the ride appears under **Recent rides**, with photo thumbnails if any were saved; tap one to open it. Try **Share data** (sends a zip with the data and photos) and **Keep** (shows 🔒).
 
 **Step 3: Outdoors, standing still (10 min)**
 - Hold the phone at about handlebar height by a road, Start Ride, leave it running 5-10 minutes in daylight.
-- Note whether FPS drops as the phone heats up, and how much storage the ride used (home screen storage line before and after).
+- Note whether FPS drops as the phone heats up.
 
 **Step 4: Real ride, 10 minutes (only after steps 1-3 work)**
 - Mount the phone **securely**. Start Ride, ride 10 min on a familiar road with some potholes and one hard brake, then End Ride.
-- Keep the app on screen during the ride. Leaving the app (home button, a call) stops the camera and the video for that ride.
+- Keep the app on screen during the ride. Leaving the app (home button, a call) stops the camera until you come back.
+- Afterwards, check the photos: do the pothole photos actually show the pothole you hit? Do the vehicle photos show the close vehicle?
 - **Do not look at the screen while riding.** Check afterwards.
 - **No staged falls.** A safe crash test is laying the parked bike down slowly with a ride running; the countdown should start, and if you don't cancel, the SMS goes to the contacts (tell them first).
 
 **Send Divyansh:**
-- FPS, road ms, veh ms, GPU/CPU, the phone model, and whether the top bar showed ● REC.
+- FPS, road ms, veh ms, GPU/CPU and the phone model.
 - The ride summary numbers, especially "Potholes confirmed by a jolt".
-- **Share data** zip of each test ride (and the video for the 10-minute ride if it's not too big; otherwise just say the size).
+- **Share data** zip of each test ride (it includes the photos).
 - If the app **crashes**: a crash report is saved to **Download/RiderAssist**; send it. Or connect by USB, open **Logcat**, filter `RiderAssist`, and send the red lines.

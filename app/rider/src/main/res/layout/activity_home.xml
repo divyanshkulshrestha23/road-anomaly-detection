@@ -75,7 +75,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="The last 3 rides are kept with video. Rides with a crash alert are kept until you delete them."
+            android:text="The last 10 rides are kept, with photos of key moments (confirmed potholes, close vehicles, crash checks). Rides with a crash alert are kept until you delete them."
             android:textSize="12sp" />
 
         <LinearLayout

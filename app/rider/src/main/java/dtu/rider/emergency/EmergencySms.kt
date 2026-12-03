@@ -12,40 +12,49 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Stores the emergency contact and sends the crash SMS with a map link. */
+/** Sends the crash SMS (with a map link) to every saved emergency contact. */
 class EmergencySms(private val context: Context) {
-    private val prefs = context.getSharedPreferences("rider_assist", Context.MODE_PRIVATE)
-
-    var contact: String?
-        get() = prefs.getString("emergency_contact", null)?.takeIf { it.isNotBlank() }
-        set(v) { prefs.edit().putString("emergency_contact", v?.trim()).apply() }
+    val profile = Profile(context)
 
     fun hasPermission() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
-    fun message(location: Location?, test: Boolean): String {
+    /** [extra] is added evidence, e.g. "after hitting a pothole 2 s earlier". */
+    fun message(location: Location?, test: Boolean, extra: String? = null): String {
+        val rider = profile.riderName.ifBlank { "The rider" }
         val time = SimpleDateFormat("HH:mm", Locale.US).format(Date())
         val where = location?.let {
-            "Location: https://maps.google.com/?q=%.6f,%.6f (±%.0f m)".format(Locale.US, it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy else 0f)
+            "Location: https://maps.google.com/?q=%.6f,%.6f (accuracy %.0f m)".format(Locale.US, it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy else 0f)
         } ?: "Location unavailable (no GPS fix)."
-        val head = if (test) "TEST from Rider Assist, please ignore." else "Rider Assist: possible crash detected at $time. The rider did not cancel the alert."
+        val head = if (test) "TEST from Rider Assist for $rider. Please ignore."
+        else "Rider Assist: $rider may have crashed at $time and did not cancel the alert." + (extra?.let { " ($it)" } ?: "")
         return "$head $where"
     }
 
-    /** Returns null on success, or an error message. */
-    fun send(location: Location?, test: Boolean = false): String? {
-        val to = contact ?: return "No emergency contact set"
+    /** Sends to all contacts. Returns null if every SMS was handed to the phone, else a short error. */
+    fun send(location: Location?, test: Boolean = false, extra: String? = null): String? {
+        val contacts = profile.contacts
+        if (contacts.isEmpty()) return "No emergency contact set"
         if (!hasPermission()) return "SMS permission not granted"
-        return try {
-            val sms: SmsManager = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java)
+        val sms: SmsManager = try {
+            if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java)
             else @Suppress("DEPRECATION") SmsManager.getDefault()
-            val parts = sms.divideMessage(message(location, test))
-            sms.sendMultipartTextMessage(to, null, parts, null, null)
-            Log.i("EmergencySms", "SMS sent to $to (test=$test)")
-            null
         } catch (t: Throwable) {
-            Log.e("EmergencySms", "SMS failed", t)
-            "SMS failed: ${t.message}"
+            return "SMS unavailable: ${t.message}"
         }
+        val parts = sms.divideMessage(message(location, test, extra))
+        val failed = mutableListOf<String>()
+        for (c in contacts) {
+            try {
+                sms.sendMultipartTextMessage(c.number, null, parts, null, null)
+                Log.i("EmergencySms", "SMS sent to ${c.name} (test=$test)")
+            } catch (t: Throwable) {
+                Log.e("EmergencySms", "SMS to ${c.name} failed", t)
+                failed += c.name.ifBlank { c.number }
+            }
+        }
+        return if (failed.isEmpty()) null else "SMS failed for ${failed.joinToString()}"
     }
+
+    fun contactNames(): String = profile.contacts.joinToString { it.name.ifBlank { it.number } }
 }

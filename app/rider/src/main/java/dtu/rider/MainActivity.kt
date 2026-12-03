@@ -1,19 +1,17 @@
 package dtu.rider
 
-import android.Manifest
-import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
-import android.view.Surface
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import android.text.InputType
-import android.widget.EditText
+import android.view.Surface
+import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -21,6 +19,14 @@ import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import dtu.rider.accident.CrashDetector
 import dtu.rider.alerts.Alert
@@ -33,15 +39,27 @@ import dtu.rider.distance.CollisionWarning
 import dtu.rider.distance.DistanceEstimator
 import dtu.rider.distance.VehicleTracker
 import dtu.rider.emergency.EmergencySms
+import dtu.rider.emergency.Profile
+import dtu.rider.fusion.FusionEngine
+import dtu.rider.home.Permissions
+import dtu.rider.pipeline.FrameScheduler
+import dtu.rider.pipeline.PotholeWarning
+import dtu.rider.ride.RideSession
+import dtu.rider.ride.RideStore
+import dtu.rider.ride.RideSummary
+import dtu.rider.sensors.SensorLogger
 import dtu.rider.signs.SignBoard
 import dtu.rider.util.CrashReporter
 import dtu.rider.util.PublicStorage
-import dtu.rider.pipeline.FrameScheduler
-import dtu.rider.pipeline.PotholeWarning
-import dtu.rider.sensors.SensorLogger
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+/**
+ * The ride screen. Opening it starts a ride: camera + detection, sensor/detection logs, ride video,
+ * and cross-modal fusion. "End Ride" (or Back) stops everything, writes the summary, keeps the last
+ * rides (see RideStore) and returns to the home screen.
+ */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -57,76 +75,84 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var frameErrorShown = false
     private val signBoard = SignBoard()
     private lateinit var sms: EmergencySms
-
-    private val smsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        Toast.makeText(this, if (ok) "SMS permission granted" else "SMS permission denied: crash SMS will not be sent", Toast.LENGTH_LONG).show()
-    }
     private var scheduler: FrameScheduler? = null
     private val potholeWarning = PotholeWarning()
     private lateinit var alerts: AlertManager
     private lateinit var sensors: SensorLogger
     private lateinit var crash: CrashDetector
 
+    // Ride
+    private lateinit var session: RideSession
+    private lateinit var fusion: FusionEngine
+    private val main = Handler(Looper.getMainLooper())
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    @Volatile private var videoRecording = false
+    @Volatile private var ending = false
+    private var completed = false
+    @Volatile private var keepAsEvidence = false
+    private var lastPotholeCountMs = 0L
+    private var lastVehicleCountMs = 0L
+
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     private var fpsEma = 0f
     private var lastFrameNs = 0L
-
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res[Manifest.permission.CAMERA] == true) startCamera()
-        else Toast.makeText(this, "Camera permission is required", Toast.LENGTH_LONG).show()
-        sensors.start()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        // The home screen makes sure of these; if not, go back there instead of riding half-configured.
+        if (!Profile(this).isComplete || !Permissions.canRide(this)) {
+            Toast.makeText(this, "Finish setup and allow camera + location first", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
         cameraExecutor = Executors.newSingleThreadExecutor()
         alerts = AlertManager(binding.alert)
         sensors = SensorLogger(this)
         sms = EmergencySms(this)
+
+        // Make room first, so that with this ride there are at most RideStore.KEEP unlocked rides.
+        RideStore.list(this).filter { !it.locked }.drop(RideStore.KEEP - 1).forEach { RideStore.delete(it.dir) }
+        val dir = RideStore.newRideDir(this)
+        session = RideSession(dir)
+        fusion = FusionEngine(listener = { e -> session.onFusionEvent(e) })
+        sensors.startRecording(dir)
+
         crash = CrashDetector(sensors, { state, msg ->
             runOnUiThread {
                 Log.i(TAG, "Crash detector: $state $msg")
                 when (state) {
                     CrashDetector.State.CONFIRMING -> alerts.post(Alert(AlertLevel.CRASH, msg, "crash_$state"))
-                    CrashDetector.State.ALERT -> {
-                        val err = sms.send(sensors.lastLocation)
-                        val text = if (err == null) "Emergency SMS sent to ${sms.contact}" else "Emergency SMS NOT sent: $err"
-                        alerts.post(Alert(AlertLevel.CRASH, text, "crash_sms"))
-                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-                    }
+                    CrashDetector.State.ALERT -> onCrashAlert()
                     else -> Unit
                 }
             }
         })
         sensors.addListener(crash)
-        binding.alert.setOnClickListener { crash.cancel() }
-
-        binding.record.setOnClickListener {
-            if (sensors.isRecording) {
-                sensors.stopRecording()
-                binding.record.text = "Start recording"
-                val dir = sensors.currentRideDir
-                if (dir != null) Thread {
-                    val msg = try { "Ride saved to ${PublicStorage.exportZip(this, dir)}" }
-                              catch (t: Throwable) { Log.e(TAG, "Export failed", t); "Ride saved in app folder only (${t.message})" }
-                    runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
-                }.start()
-            } else {
-                val dir = sensors.startRecording()
-                crash.recalibrate()
-                binding.record.text = "Stop recording"
-                Toast.makeText(this, "Recording sensor + detection data (no video). Saved to Download/RiderAssist on Stop.", Toast.LENGTH_LONG).show()
+        // Fusion and ride distance run on the main thread (sensor and GPS callbacks arrive there).
+        sensors.addListener(object : SensorLogger.Listener {
+            override fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float) {
+                if (!ending) fusion.onImu(System.currentTimeMillis(), ax, ay, az, currentFix())
             }
-        }
+            override fun onGps(tMs: Long, lat: Double, lon: Double, speedMps: Float?, accuracyM: Float?) {
+                sensors.lastLocation?.let { session.onLocation(it) }
+            }
+        })
+        binding.alert.setOnClickListener { crash.cancel() }
+        binding.snap.setOnClickListener { snapRequested = true }
+        binding.endRide.setOnClickListener { confirmEnd() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = confirmEnd()
+        })
 
         distance = DistanceEstimator(this)
         tracker = VehicleTracker(distance)
-        binding.snap.setOnClickListener { snapRequested = true }
-        binding.sos.setOnClickListener { showSosDialog() }
 
         val problems = mutableListOf<String>()
         try {
@@ -145,12 +171,27 @@ class MainActivity : AppCompatActivity() {
         if (!distance.calibrated) problems += "Distance not calibrated (assets/distance_calib.json)"
         if (problems.isNotEmpty()) binding.stats.text = problems.joinToString("\n")
 
-        val needed = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION).apply {
-            if (Build.VERSION.SDK_INT < 29) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }.toTypedArray()
-        if (needed.all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }) {
-            startCamera(); sensors.start()
-        } else permissionLauncher.launch(needed)
+        startCamera()
+        sensors.start()
+    }
+
+    private fun currentFix(): FusionEngine.Fix? = sensors.freshLocation()?.let {
+        FusionEngine.Fix(it.latitude, it.longitude, if (it.hasSpeed()) it.speed else null)
+    }
+
+    private fun onCrashAlert() {
+        session.crashAlerts.incrementAndGet()
+        // Crash rides are evidence: never auto-deleted. Lock now in case the app is closed later.
+        keepAsEvidence = true
+        RideStore.setLocked(session.dir, true)
+        val now = System.currentTimeMillis()
+        val extra = fusion.recentPotholeImpact(now, 10_000L)?.let {
+            "after hitting a pothole %.0f s earlier".format((now - it.tMs) / 1000f)
+        }
+        val err = sms.send(sensors.lastLocation, extra = extra)
+        val text = if (err == null) "Emergency SMS sent to ${sms.contactNames()}" else "Emergency SMS NOT sent: $err"
+        alerts.post(Alert(AlertLevel.CRASH, text, "crash_sms"))
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
     }
 
     private fun startCamera() {
@@ -172,11 +213,11 @@ class MainActivity : AppCompatActivity() {
             this.preview = preview
             this.analysis = analysis
             analysis.setAnalyzer(cameraExecutor) { proxy ->
-                val rotation = proxy.imageInfo.rotationDegrees
+                val rot = proxy.imageInfo.rotationDegrees
                 val raw = proxy.toBitmap()
                 proxy.close()
-                val bmp = if (rotation == 0) raw else
-                    Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+                val bmp = if (rot == 0) raw else
+                    Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
                 try {
                     onFrame(bmp)
                 } catch (t: Throwable) {
@@ -188,12 +229,57 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            // Ride video (no audio). Skipped if storage is low or the camera can't run three streams.
+            val vc: VideoCapture<Recorder>? = if (RideStore.freeMb(this) >= MIN_FREE_MB_FOR_VIDEO) {
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+                    .setTargetVideoEncodingBitRate(VIDEO_BITRATE)
+                    .build()
+                VideoCapture.withOutput(recorder).also { it.targetRotation = rotation }
+            } else null
+
             provider.unbindAll()
-            provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            var withVideo = false
+            if (vc != null) {
+                try {
+                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis, vc)
+                    withVideo = true
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Camera cannot record video alongside detection; recording data only", t)
+                    provider.unbindAll()
+                }
+            }
+            if (!withVideo) {
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                val why = if (vc == null) "storage is low" else "this camera can't record while detecting"
+                Toast.makeText(this, "No ride video: $why. Ride data is still recorded.", Toast.LENGTH_LONG).show()
+            } else {
+                videoCapture = vc
+                startVideo()
+            }
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun startVideo() {
+        val vc = videoCapture ?: return
+        if (ending) return
+        val opts = FileOutputOptions.Builder(File(session.dir, RideStore.VIDEO)).build()
+        recording = vc.output.prepareRecording(this, opts).start(ContextCompat.getMainExecutor(this)) { ev ->
+            when (ev) {
+                is VideoRecordEvent.Start -> videoRecording = true
+                is VideoRecordEvent.Finalize -> {
+                    videoRecording = false
+                    if (ev.hasError()) Log.w(TAG, "Video finalized with error ${ev.error}", ev.cause)
+                    if (ending) completeEnd()
+                }
+                else -> Unit
+            }
+        }
+    }
+
     private fun onFrame(bmp: Bitmap) {
+        if (ending) return
         if (snapRequested) {
             snapRequested = false
             val f = sensors.saveSnapshot(bmp)
@@ -210,13 +296,15 @@ class MainActivity : AppCompatActivity() {
         }
         lastFrameNs = now
         val w = bmp.width; val h = bmp.height
+        val tMs = System.currentTimeMillis()
 
         val gps = sensors.freshLocation()
         res.road?.let { raw ->
             // Hide implausible sign boxes (speedometer, close-ups) from the overlay as well.
             val dets = raw.filter { !signBoard.isSign(it) || signBoard.plausible(it, w, h) }
             lastRoad = dets
-            val fresh = signBoard.update(dets, w, h, distance.focalPx(w, h), gps, System.currentTimeMillis())
+            val fresh = signBoard.update(dets, w, h, distance.focalPx(w, h), gps, tMs)
+            if (fresh.isNotEmpty()) session.signsShown.addAndGet(fresh.size)
             fresh.forEach { alerts.post(Alert(AlertLevel.SIGN, SignBoard.pretty(it.label), "sign_${it.label}")) }
             val signText = signBoard.current().joinToString("\n") { sgn ->
                 val rem = sgn.remaining(gps)
@@ -228,9 +316,17 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 binding.signs.text = signText
-                binding.signs.visibility = if (signText.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+                binding.signs.visibility = if (signText.isEmpty()) View.GONE else View.VISIBLE
             }
-            if (potholeWarning.update(dets, w, h)) alerts.post(Alert(AlertLevel.POTHOLE, "POTHOLE AHEAD", "pothole"))
+            if (potholeWarning.update(dets, w, h)) {
+                alerts.post(Alert(AlertLevel.POTHOLE, "POTHOLE AHEAD", "pothole"))
+                if (tMs - lastPotholeCountMs > COUNT_COOLDOWN_MS) { lastPotholeCountMs = tMs; session.potholeAlerts.incrementAndGet() }
+            }
+            // Fusion: best pothole score in the rider's path this frame (null if none).
+            val best = dets.filter { it.label == "pothole" && FusionEngine.inPath(it.box.left, it.box.top, it.box.right, it.box.bottom, w, h) }
+                .maxOfOrNull { it.score }
+            val fix = currentFix()
+            main.post { if (!ending) fusion.onRoadFrame(tMs, best, fix) }
             sensors.logDetections(res.frameIndex, res.inferenceMs,
                 dets.map { "${it.classId},${it.label},${"%.3f".format(it.score)},${it.box.left.toInt()},${it.box.top.toInt()},${it.box.right.toInt()},${it.box.bottom.toInt()}" },
                 w, h)
@@ -241,10 +337,11 @@ class MainActivity : AppCompatActivity() {
                 val ego = d.box.bottom > 0.9f * h && d.box.width() > 0.35f * w && d.box.centerX() in 0.2f * w..0.8f * w
                 !ego
             }
-            val tracks = tracker.update(vdets, w, h, System.currentTimeMillis())
+            val tracks = tracker.update(vdets, w, h, tMs)
             lastTracks = tracks
             collision.check(tracks, w)?.let { t ->
                 alerts.post(Alert(AlertLevel.COLLISION, "VEHICLE AHEAD %.0f m".format(t.z), "collision"))
+                if (tMs - lastVehicleCountMs > COUNT_COOLDOWN_MS) { lastVehicleCountMs = tMs; session.vehicleWarnings.incrementAndGet() }
             }
             sensors.logVehicles(res.frameIndex, tracks.map { t ->
                 "${t.id},${t.label},${"%.2f".format(t.z)},${"%.2f".format(t.closingMps)},${t.ttcS?.let { "%.2f".format(it) } ?: ""}," +
@@ -265,55 +362,107 @@ class MainActivity : AppCompatActivity() {
             else -> sensors.lastSpeedMps?.let { "%.0f km/h".format(it * 3.6f) } ?: "no speed"
         }
         val gpu = if (detector?.usingGpu == true) "GPU" else "CPU"
+        val elapsed = (tMs - session.startMs) / 1000
+        val rec = (if (videoRecording) "● REC" else "● DATA") + " %d:%02d".format(elapsed / 60, elapsed % 60)
         runOnUiThread {
-            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s %s%s".format(
-                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh,
-                if (sensors.isRecording) "| REC" else "", if (distance.calibrated) "" else " | dist uncalibrated")
+            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s%s".format(
+                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, rec,
+                if (distance.calibrated) "" else " | dist uncalibrated")
         }
+    }
+
+    private fun confirmEnd() {
+        if (ending) return
+        AlertDialog.Builder(this)
+            .setTitle("End ride?")
+            .setMessage("Video and ride data will be saved.")
+            .setPositiveButton("End ride") { _, _ -> endRide() }
+            .setNegativeButton("Keep riding", null)
+            .show()
+    }
+
+    /** Stops video (its Finalize event completes the ride) and everything else. */
+    private fun endRide() {
+        if (ending) return
+        ending = true
+        binding.endRide.isEnabled = false
+        binding.endRide.text = "Saving..."
+        val rec = recording
+        recording = null
+        if (rec != null) {
+            rec.stop()
+            main.postDelayed({ completeEnd() }, 5000)   // in case Finalize never arrives
+        } else {
+            completeEnd()
+        }
+    }
+
+    private fun completeEnd(showSummary: Boolean = true) {
+        if (completed) return
+        completed = true
+        val summary = finishRide()
+        if (!showSummary || isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Ride saved")
+            .setMessage(summaryText(summary))
+            .setCancelable(false)
+            .setPositiveButton("Done") { _, _ -> finish() }
+            .show()
+    }
+
+    /** Closes logs, flushes fusion, writes the summary and keeps only the last rides. */
+    private fun finishRide(): RideSummary {
+        sensors.stopRecording()
+        fusion.finish(System.currentTimeMillis())
+        val video = File(session.dir, RideStore.VIDEO)
+        val s = session.finish(this, fusion, video.exists() && video.length() > 0, keepAsEvidence)
+        RideStore.prune(this)
+        return s
+    }
+
+    private fun summaryText(s: RideSummary): String = buildString {
+        append("%d min %02d s · %.1f km · top %.0f km/h\n\n".format(s.durationS / 60, s.durationS % 60, s.distanceM / 1000, s.maxSpeedMps * 3.6f))
+        append("Pothole alerts: ${s.potholeAlerts}\n")
+        append("Potholes confirmed by a jolt: ${s.confirmedPotholes}\n")
+        append("Vehicle warnings: ${s.vehicleWarnings}\n")
+        append("Road signs: ${s.signsShown}\n")
+        if (s.crashAlerts > 0) append("Crash alerts: ${s.crashAlerts} (ride kept as evidence)\n")
+        append(if (s.hasVideo) "\nVideo saved." else "\nNo video for this ride (data only).")
     }
 
     /** Portrait and landscape both work: the activity is not recreated, only the camera rotation updates. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!::crash.isInitialized) return
         val rotation = binding.root.display?.rotation ?: Surface.ROTATION_0
         preview?.targetRotation = rotation
         analysis?.targetRotation = rotation
+        videoCapture?.targetRotation = rotation
         // The phone's "upright" changed, so the crash detector's tilt reference must be re-learned (~3 s).
         crash.recalibrate()
     }
 
-    private fun showSosDialog() {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_PHONE
-            hint = "+91XXXXXXXXXX"
-            setText(sms.contact ?: "")
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Emergency contact")
-            .setMessage("Gets an SMS with your location if a crash is detected and you don't cancel.")
-            .setView(input)
-            .setPositiveButton("Save") { _, _ ->
-                sms.contact = input.text.toString()
-                if (!sms.hasPermission()) smsPermission.launch(Manifest.permission.SEND_SMS)
-                Toast.makeText(this, "Saved ${sms.contact ?: "(none)"}", Toast.LENGTH_SHORT).show()
-            }
-            .setNeutralButton("Send test SMS") { _, _ ->
-                sms.contact = input.text.toString()
-                if (!sms.hasPermission()) { smsPermission.launch(Manifest.permission.SEND_SMS); return@setNeutralButton }
-                val err = sms.send(sensors.lastLocation, test = true)
-                Toast.makeText(this, err ?: "Test SMS sent to ${sms.contact}", Toast.LENGTH_LONG).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     override fun onDestroy() {
+        // If the ride was not ended with the button (app closed, system kill), still save what we have.
+        if (::session.isInitialized && !completed) {
+            ending = true
+            try { recording?.stop() } catch (_: Throwable) { }
+            recording = null
+            completed = true
+            try { finishRide() } catch (t: Throwable) { Log.e(TAG, "Could not finish ride on destroy", t) }
+        }
         super.onDestroy()
-        sensors.stop()
-        cameraExecutor.shutdown()
+        if (::sensors.isInitialized) sensors.stop()
+        if (::cameraExecutor.isInitialized) cameraExecutor.shutdown()
         detector?.close()
-        alerts.release()
+        vehicleDetector?.close()
+        if (::alerts.isInitialized) alerts.release()
     }
 
-    companion object { private const val TAG = "RiderAssist" }
+    companion object {
+        private const val TAG = "RiderAssist"
+        private const val VIDEO_BITRATE = 2_500_000          // ~19 MB per minute of 720p video
+        private const val MIN_FREE_MB_FOR_VIDEO = 500L
+        private const val COUNT_COOLDOWN_MS = 4000L           // one alert counted per 4 s, like the on-screen cooldown
+    }
 }

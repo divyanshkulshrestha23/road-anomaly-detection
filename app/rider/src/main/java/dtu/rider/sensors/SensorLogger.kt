@@ -23,7 +23,7 @@ import java.util.Locale
  * Streams accelerometer + gyroscope (~50 Hz requested) and GPS (~1 Hz) to listeners, and
  * optionally to CSV files for offline analysis in Python (eval/).
  *
- * Files go to: Android/data/dtu.rider/files/recordings/ride_<timestamp>_{imu,gps,detections}.csv
+ * Files go to the ride folder given to startRecording (see ride/RideStore).
  * Note: Android treats the sampling period as a hint; check the real rate from the timestamps.
  */
 class SensorLogger(private val context: Context) : SensorEventListener {
@@ -112,9 +112,9 @@ class SensorLogger(private val context: Context) : SensorEventListener {
         stopRecording()
     }
 
-    fun startRecording(): File {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val dir = File(context.getExternalFilesDir(null), "recordings/ride_$stamp").apply { mkdirs() }
+    /** Starts the CSV logs in [dir] (a ride folder from RideStore). */
+    fun startRecording(dir: File): File {
+        dir.mkdirs()
         imuOut = BufferedWriter(FileWriter(File(dir, "imu.csv"))).apply { write("t_ns,t_wall_ms,ax,ay,az,gx,gy,gz\n") }
         gpsOut = BufferedWriter(FileWriter(File(dir, "gps.csv"))).apply { write("t_ms,t_wall_ms,lat,lon,speed_mps,accuracy_m\n") }
         detOut = BufferedWriter(FileWriter(File(dir, "detections.csv"))).apply {

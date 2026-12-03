@@ -29,7 +29,7 @@ Results go in `results/` as CSV, one file per run.
 
 ## Ride analysis (Module 4 tuning, sensor rates, FPS)
 
-Take a ride zip from the phone's **Download/RiderAssist/** folder, unzip it, then:
+On the home screen, tap **Share data** under a ride, send the zip to yourself, unzip it, then:
 ```
 python eval/analyze_ride.py ride_<time>/
 ```
@@ -40,3 +40,17 @@ with e.g. `--impact-g 2.5 --tilt-deg 60`. The rule is a Python port of
 `app/.../accident/CrashDetector.kt`; keep the two in sync.
 
 Rides recorded before 20 Nov (no `t_wall_ms` column) get all sections except the crash replay.
+
+## Pothole fusion (camera + IMU)
+
+```
+python eval/fusion.py ride_<time>/
+```
+Pairs in-path pothole sightings from `detections.csv` with IMU jolts from `imu.csv` (rules in
+`docs/decisions.md` #28) and writes `fusion_events.csv` and `potholes.kml` (open in Google Earth or
+My Maps) into the ride folder, plus the confirmation rate and the share of jolts that were seen.
+New app rides already contain both files; the script lets you re-run older rides or try other
+thresholds.
+
+`kotlin_tests/run.sh [RIDE_DIR]` compiles the app's `FusionEngine.kt` with edge-case tests (and, with
+a ride folder, a replay that prints the same events as `fusion.py`). Needs `kotlinc` and Java.

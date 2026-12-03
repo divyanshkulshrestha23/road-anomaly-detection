@@ -1,6 +1,6 @@
 # Rider Assist: status, setup and testing guide
 
-For teammates setting up the Android app for the first time. Last updated 20 Nov 2026.
+For teammates setting up the Android app for the first time. Last updated 3 Dec 2026. Final submission: **14 Dec 2026**.
 
 ---
 
@@ -10,25 +10,22 @@ Rider Assist runs on an Android phone mounted on a two-wheeler. Everything runs 
 
 | Part | Status |
 |---|---|
-| **Module 1: Potholes and cracks** | Model trained (RDD2022, 138 epochs). Test mAP@0.5 = 0.555 overall, 0.364 on Indian roads. Draws boxes on the camera view; beeps "POTHOLE AHEAD" when a pothole is in the rider's path in 2 of the last 3 frames. |
-| **Module 2: Road signs** | Model training on Kaggle now (potholes + signs together, with partly hidden signs). Display code is in the app (green panel, removed once you pass the sign); it activates when the new model is added. |
-| **Module 3: Vehicle distance** | Done in code. Detects cars, motorcycles, buses, trucks and bicycles, estimates distance and time-to-collision, warns "VEHICLE AHEAD". **Not calibrated yet**, so distances are rough. |
-| **Module 4: Accident detection** | Crash rule in code (tilt + speed drop + stillness, then a 20 s cancel countdown), then an automatic SMS with a map link. Set the number with the **SOS contact** button. |
-| **Recording** | Record button saves IMU, GPS, detections and vehicle tracks to CSV, for tuning and the report. |
-| **Snap** | Saves the exact frame the app sees (used for distance calibration). |
+| **Home screen** | Ready checks, **Start Ride**, totals, last 3 rides (play / share / keep / delete). |
+| **Setup** | Required once: your name + 1-3 emergency contacts, test SMS, permissions. |
+| **Module 1: Potholes and cracks** | Boxes + "POTHOLE AHEAD" when a pothole is in your path. **New:** each pothole sighting is checked against the phone's motion sensor; if you feel the jolt, it is "confirmed" and put on a map of the ride. |
+| **Module 2: Road signs** | Shared model (potholes + signs). Green panel until you pass the sign. |
+| **Module 3: Vehicle distance** | Distance + time-to-collision, "VEHICLE AHEAD". **Not calibrated yet.** |
+| **Module 4: Accident detection** | Tilt + speed drop + stillness, 20 s cancel countdown, then SMS to all contacts. |
+| **Rides** | Every ride saves a video and the data automatically. No Record button any more. |
+| **Snap** | Saves the exact frame the app sees (for distance calibration). |
 
-The app has **not been tested on a phone yet**. The first goal is to get it built and running.
+## 2. Work still left (final submission 14 Dec)
 
-## 2. Work still left (review on 29-30 Nov)
-
-1. Build the app and test it on a phone (this guide).
-2. Distance calibration photos with the Snap button (Module 3).
-3. Test rides with recording on (Module 4 tuning, sensor rate).
-4. Put the signs model into the app when Kaggle training finishes; show sign labels until the rider passes them.
-5. Test the SOS SMS (SOS contact → Send test SMS) and tune the crash rule on recordings.
-6. Measure FPS on the phone with all models running.
-7. Update slides with results; check references and accident statistics.
-8. 27-28 Nov: freeze features, rehearse the demo.
+1. Build and test the new version (section 8).
+2. A 10-minute ride to check FPS stays at 10 or more and video + detection run together.
+3. Distance calibration photos with Snap (Module 3).
+4. Safe crash-rule test (bike laid down slowly while parked).
+5. Report and slides with results.
 
 ---
 
@@ -89,34 +86,38 @@ If you get red errors, copy **all** the red lines and send them to Divyansh. Don
 
 ## 8. Testing
 
+**Updating from the previous version:** in Android Studio, **Git → Pull**, then **Build → Clean Project**, then Run.
+The model files in `assets/` stay as they are (no new model files). Do not run `git clean -x`; it deletes them.
+
 Go in this order. Note what you see at each step.
 
-**Step 1: First launch (desk, 5 min)**
-- The status bar at the top should show **FPS**, **road ... ms**, **veh ... ms**, **GPU or CPU**, and GPS speed. Write these numbers down.
-- "dist uncalibrated" is expected for now.
-- "No road model" / "No vehicle model" means the files in step 5 are missing.
-- Tap **Snap**: should show "Saved to Pictures/RiderAssist/...". Check it appears in the Gallery.
-- Tap **Start recording**, wait 30 s, **Stop**: should show "Ride saved to Download/RiderAssist/ride_...zip". Check it in the Files app.
-- Rotate the phone between portrait and landscape: the camera view and boxes should follow without the app restarting.
-- Tap **SOS contact**, enter your own number, tap **Send test SMS**, and allow SMS permission. You should receive a "TEST from Rider Assist" SMS with a map link.
+**Step 1: Setup and home screen (desk, 5 min)**
+- On first launch the **setup screen** opens by itself. Enter your name and 1-3 contacts (use your own number as one of them).
+- Tap **Grant permissions** and allow camera, location and SMS. Tap **Send test SMS to contacts**: every contact should get "TEST from Rider Assist for <name>".
+- Tap **Save and continue**. The home screen should show ticks for contacts, permissions, both models and storage ("Distance not calibrated" is expected).
+- Tap **Edit name and emergency contacts**: your details should be filled in.
 
-**Step 2: Indoor check (5 min)**
-- Point the phone at a **pothole photo** on a laptop screen: expect a red "pothole" box.
-- Point it at a **traffic photo**: cars and bikes get blue boxes with a distance (e.g. "car 12m").
-- This only checks that the models load and draw; it doesn't need to be accurate.
+**Step 2: Short test ride at the desk (5 min)**
+- Tap **Start Ride**. The top bar should show **FPS**, road/veh ms, GPU/CPU, GPS and **● REC 0:05** counting up. If it says **● DATA** instead, the phone can't record video while detecting: tell Divyansh (a toast also explains why).
+- Point the phone at a pothole photo and a traffic photo on a laptop: boxes should appear.
+- Rotate the phone: the view should follow without restarting.
+- Tap **Snap**: "Saved to Pictures/RiderAssist/...".
+- Tap **End Ride** → **End ride**. A "Ride saved" summary appears; tap **Done**.
+- On the home screen the ride appears under **Recent rides**. Tap **Play video**: it should open in the phone's video player. Try **Share data** (sends a zip) and **Keep** (shows 🔒).
+- Do 3 more short rides: only the 3 newest unkept rides should remain; a kept ride stays.
 
 **Step 3: Outdoors, standing still (10 min)**
-- Hold the phone (portrait or landscape) at about handlebar height by a road.
-- Do potholes get boxes? Do passing vehicles get boxes and distances? Does GPS speed appear?
-- Leave it running 5 minutes in daylight and note whether FPS drops (the phone heating up).
+- Hold the phone at about handlebar height by a road, Start Ride, leave it running 5-10 minutes in daylight.
+- Note whether FPS drops as the phone heats up, and how much storage the ride used (home screen storage line before and after).
 
-**Step 4: Short ride (only after steps 1-3 work)**
-- Mount the phone **securely**, portrait or landscape (use the same orientation for the demo and for distance calibration). Press **Start recording**, ride 5-10 min on a familiar road with some potholes and one hard brake, then **Stop**.
-- **Do not look at the screen while riding.** Check afterwards, or have a passenger watch.
-- **No staged falls.** A safe crash-rule test is laying the parked bike down slowly with the app running.
+**Step 4: Real ride, 10 minutes (only after steps 1-3 work)**
+- Mount the phone **securely**. Start Ride, ride 10 min on a familiar road with some potholes and one hard brake, then End Ride.
+- Keep the app on screen during the ride. Leaving the app (home button, a call) stops the camera and the video for that ride.
+- **Do not look at the screen while riding.** Check afterwards.
+- **No staged falls.** A safe crash test is laying the parked bike down slowly with a ride running; the countdown should start, and if you don't cancel, the SMS goes to the contacts (tell them first).
 
 **Send Divyansh:**
-- FPS, road ms, veh ms, GPU/CPU, and the phone model.
-- Screenshots of anything wrong (wrong boxes, boxes in the wrong place, odd distances).
-- The ride zips from **Download/RiderAssist/** (share straight from the Files app), plus any Snap photos from **Pictures/RiderAssist/**.
-- If the app **crashes**: connect by USB, open **Logcat** at the bottom of Android Studio, type `RiderAssist` in the filter, and send the red lines.
+- FPS, road ms, veh ms, GPU/CPU, the phone model, and whether the top bar showed ● REC.
+- The ride summary numbers, especially "Potholes confirmed by a jolt".
+- **Share data** zip of each test ride (and the video for the 10-minute ride if it's not too big; otherwise just say the size).
+- If the app **crashes**: a crash report is saved to **Download/RiderAssist**; send it. Or connect by USB, open **Logcat**, filter `RiderAssist`, and send the red lines.

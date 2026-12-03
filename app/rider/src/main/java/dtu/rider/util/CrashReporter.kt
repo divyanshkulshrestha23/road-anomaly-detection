@@ -15,7 +15,13 @@ import java.util.Locale
  * so testers can send it without a USB cable. Then lets Android show "keeps stopping" as usual.
  */
 object CrashReporter {
+    @Volatile private var installed = false
+
+    /** Safe to call from every activity: installs the handler once per process. */
+    @Synchronized
     fun install(context: Context) {
+        if (installed) return
+        installed = true
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

@@ -21,28 +21,26 @@ Without a model the app still starts and shows a message; sensors and recording 
 
 ## What it does today
 
-- Rear camera preview with detection boxes (CameraX + TFLite, GPU delegate if available)
-- Pothole warning when a pothole sits in the dashed path zone in 2 of the last 3 frames
-- On-screen FPS, inference time, CPU/GPU, GPS speed
-- **Record button**: logs IMU (~50 Hz requested), GPS (1 Hz), every frame's detections and vehicle
-  tracks. On **Stop**, the ride is zipped to **Download/RiderAssist/ride_<time>.zip** (visible in the
-  Files app; share it from there). The unzipped copy stays in `Android/data/dtu.rider/files/recordings/`.
-  No storage permission is needed on Android 10+; Android 8-9 ask for it once.
-- **Vehicles (Module 3)**: COCO-pretrained detector on every 2nd frame; each car, motorcycle,
-  bus, truck or bicycle is tracked and labelled with distance and time-to-collision (TTC). A
-  "VEHICLE AHEAD" warning fires for a vehicle in the centre band with TTC < 3 s, or closer than
-  5 m while closing. Tracks are logged to `vehicles.csv` when recording.
-- **Road signs (Module 2, once the shared model is in assets)**: a sign seen in 2 of 3 frames is
-  announced and listed in a green panel (top right) with its approximate distance; it is removed
-  once GPS shows the rider has passed it (+10 m), after 30 s, or 12 s after last seen without GPS.
-- **SOS contact button**: set the emergency number and send a test SMS. When the crash countdown
-  ends without a cancel, an SMS with a Google Maps link to the last GPS fix is sent automatically.
-- **Snap button**: saves the exact analysed frame to **Pictures/RiderAssist/** (visible in Gallery/Files)
-  and to the app folder (use these for distance calibration, see `eval/README.md`).
-- **Portrait or landscape**: the app follows the phone's rotation without restarting the camera.
-  Rotating re-learns the crash detector's "upright" reference (~3 s).
-- Crash detector state machine (multi-signal rule, see `docs/decisions.md` #3) with a cancel
-  countdown; tap the red banner to cancel. SMS sending is not wired yet.
+- **Home screen**: ready checks (contacts, permissions, models, calibration, storage), **Start Ride**,
+  lifetime totals, and the last rides with Play video / Share video / Share data / Keep / Delete.
+- **Setup (required before the first ride)**: rider name, 1-3 emergency contacts, test SMS, and an
+  explanation of each permission.
+- **Ride screen** (opens with Start Ride, closes with **End Ride** or Back): rear camera with detection
+  boxes (CameraX + LiteRT, GPU if available). Every ride automatically saves video (720p, no audio),
+  IMU (~50 Hz), GPS (1 Hz), detections, vehicle tracks, pothole fusion events, a pothole map (KML) and
+  a summary into `Android/data/dtu.rider/files/rides/ride_<time>/`. The 3 newest rides are kept;
+  rides with a crash alert are locked until deleted. A summary is shown when the ride ends.
+- **Potholes (Module 1)**: warning when a pothole sits in the dashed path zone in 2 of the last 3 frames.
+- **Pothole fusion**: a sighting is confirmed when the IMU feels the jolt; confirmed potholes get a
+  severity and go on the ride's map (`docs/decisions.md` #28).
+- **Road signs (Module 2)**: a sign seen in 2 of 3 frames is announced and listed in a green panel
+  with its approximate distance until GPS shows the rider has passed it.
+- **Vehicles (Module 3)**: COCO-pretrained detector on every 2nd frame; tracked with distance and
+  time-to-collision; "VEHICLE AHEAD" for TTC < 3 s or closer than 5 m while closing.
+- **Crash (Module 4)**: multi-signal rule with a 20 s cancel countdown (tap the red banner to cancel),
+  then an SMS with a map link to every contact. Fusion adds "after hitting a pothole" when relevant.
+- **Snap**: saves the exact analysed frame to **Pictures/RiderAssist/** (for distance calibration).
+- **Portrait or landscape**: follows the phone's rotation without restarting the camera.
 
 ## Packages (`rider/src/main/java/dtu/rider/`)
 
@@ -53,7 +51,10 @@ Without a model the app still starts and shows a message; sensors and recording 
 - `sensors/`: IMU + GPS streaming and CSV recording
 - `accident/`: crash rule
 - `signs/`: sign panel and GPS-based removal
-- `emergency/`: emergency contact storage and crash SMS
+- `home/`: home screen, setup screen, permission list
+- `ride/`: ride folder storage (keep 3, locks), per-ride counters, summary and totals
+- `fusion/`: camera + IMU pothole fusion (pure Kotlin, tested in `eval/kotlin_tests/`)
+- `emergency/`: rider profile (name, 1-3 contacts) and crash SMS
 - `distance/`: distance estimate (mirror of `eval/distance_model.py`), vehicle tracker
   (alpha-beta smoothing of distance and closing speed), collision warning
 - Signs and vehicle distance plug into `FrameScheduler` once their models exist.

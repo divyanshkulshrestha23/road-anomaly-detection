@@ -53,14 +53,6 @@
         android:visibility="gone" />
 
     <Button
-        android:id="@+id/sos"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_margin="12dp"
-        android:text="SOS contact" />
-
-    <Button
         android:id="@+id/snap"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -69,10 +61,12 @@
         android:text="Snap" />
 
     <Button
-        android:id="@+id/record"
+        android:id="@+id/endRide"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="12dp"
-        android:text="Start recording" />
+        android:backgroundTint="#D32F2F"
+        android:textColor="#FFF"
+        android:text="End Ride" />
 </FrameLayout>

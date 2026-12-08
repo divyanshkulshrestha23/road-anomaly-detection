@@ -21,6 +21,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import dtu.rider.accident.CrashDetector
+import dtu.rider.accident.CrashRule
 import dtu.rider.alerts.Alert
 import dtu.rider.alerts.AlertLevel
 import dtu.rider.alerts.AlertManager
@@ -81,6 +82,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var ending = false
     private var completed = false
     @Volatile private var keepAsEvidence = false
+    private var testMode = false
     private var lastPotholeCountMs = 0L
     private var lastVehicleCountMs = 0L
 
@@ -118,30 +120,36 @@ class MainActivity : AppCompatActivity() {
         })
         sensors.startRecording(dir)
 
-        crash = CrashDetector(sensors, { state, msg ->
+        testMode = Profile(this).crashTestMode
+        crash = CrashDetector({ state, msg ->
             runOnUiThread {
                 Log.i(TAG, "Crash detector: $state $msg")
                 when (state) {
-                    CrashDetector.State.CONFIRMING -> {
-                        alerts.post(Alert(AlertLevel.CRASH, msg, "crash_$state"))
+                    CrashRule.State.CONFIRMING -> {
+                        alerts.post(Alert(AlertLevel.CRASH, (if (testMode) "TEST: " else "") + msg, "crash_$state"))
                         moments.onCrash(System.currentTimeMillis(), "crash check: $msg")
                     }
-                    CrashDetector.State.ALERT -> onCrashAlert()
+                    CrashRule.State.ALERT -> onCrashAlert()
                     else -> Unit
                 }
             }
-        })
+        }, onEvaluation = { e -> session.onCrashEvaluation(e) }, testMode = testMode)
         sensors.addListener(crash)
         // Fusion and ride distance run on the main thread (sensor and GPS callbacks arrive there).
         sensors.addListener(object : SensorLogger.Listener {
-            override fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float) {
+            override fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float, peakMag: Float) {
                 if (!ending) fusion.onImu(System.currentTimeMillis(), ax, ay, az, currentFix())
             }
             override fun onGps(tMs: Long, lat: Double, lon: Double, speedMps: Float?, accuracyM: Float?) {
                 sensors.lastLocation?.let { session.onLocation(it) }
             }
         })
-        binding.alert.setOnClickListener { crash.cancel() }
+        binding.alert.setOnClickListener {
+            if (crash.cancel()) session.onCrashNote(System.currentTimeMillis(), testMode, "cancelled by rider")
+        }
+        // Start the sensors before the models load (~8 s on a Galaxy S23 FE), so crash detection
+        // and the logs run from the first second of the ride.
+        sensors.start()
         binding.snap.setOnClickListener { snapRequested = true }
         binding.endRide.setOnClickListener { confirmEnd() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -169,7 +177,6 @@ class MainActivity : AppCompatActivity() {
         if (problems.isNotEmpty()) binding.stats.text = problems.joinToString("\n")
 
         startCamera()
-        sensors.start()
     }
 
     private fun currentFix(): FusionEngine.Fix? = sensors.freshLocation()?.let {
@@ -185,8 +192,11 @@ class MainActivity : AppCompatActivity() {
         val extra = fusion.recentPotholeImpact(now, 10_000L)?.let {
             "after hitting a pothole %.0f s earlier".format((now - it.tMs) / 1000f)
         }
-        val err = sms.send(sensors.lastLocation, extra = extra)
-        val text = if (err == null) "Emergency SMS sent to ${sms.contactNames()}" else "Emergency SMS NOT sent: $err"
+        val err = sms.send(sensors.lastLocation, extra = extra, demo = testMode)
+        val text = (if (testMode) "TEST " else "") +
+            (if (err == null) "Emergency SMS sent to ${sms.contactNames()}" else "Emergency SMS NOT sent: $err")
+        session.onCrashNote(now, testMode, if (err == null) "SMS sent" else "SMS failed: $err")
+        crash.reset()   // keep watching (e.g. several tests in one ride)
         alerts.post(Alert(AlertLevel.CRASH, text, "crash_sms"))
         Toast.makeText(this, text, Toast.LENGTH_LONG).show()
     }
@@ -322,11 +332,16 @@ class MainActivity : AppCompatActivity() {
             else -> sensors.lastSpeedMps?.let { "%.0f km/h".format(it * 3.6f) } ?: "no speed"
         }
         val gpu = if (detector?.usingGpu == true) "GPU" else "CPU"
+        val crashStatus = when {
+            !crash.ready -> "crash: starting"
+            testMode -> "CRASH TEST MODE"
+            else -> "crash: on"
+        }
         val elapsed = (tMs - session.startMs) / 1000
         val rec = "● RIDE %d:%02d · %d photos".format(elapsed / 60, elapsed % 60, moments.count)
         runOnUiThread {
-            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s%s".format(
-                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, rec,
+            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s | %s%s".format(
+                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, crashStatus, rec,
                 if (distance.calibrated) "" else " | dist uncalibrated")
         }
     }
@@ -389,8 +404,6 @@ class MainActivity : AppCompatActivity() {
         val rotation = binding.root.display?.rotation ?: Surface.ROTATION_0
         preview?.targetRotation = rotation
         analysis?.targetRotation = rotation
-        // The phone's "upright" changed, so the crash detector's tilt reference must be re-learned (~3 s).
-        crash.recalibrate()
     }
 
     override fun onDestroy() {

@@ -36,8 +36,9 @@ python eval/analyze_ride.py ride_<time>/
 Writes `report.md` and `ride_plot.png` into the folder: real IMU rate and gaps, GPS fix rate,
 detector FPS and inference time, vehicle tracks, and a replay of the crash rule listing every
 impact above 2 g with which conditions (tilt, speed drop, stillness) held. Try other thresholds
-with e.g. `--impact-g 2.5 --tilt-deg 60`. The rule is a Python port of
-`app/.../accident/CrashDetector.kt`; keep the two in sync.
+with e.g. `--impact-g 2.5 --tilt-deg 60`, or add `--test-mode` to skip the speed check like the app's
+crash test mode. The rule is a Python port of `app/.../accident/CrashRule.kt`; keep the two in sync.
+New rides also contain `crash_log.csv`, written by the app itself for every impact.
 
 Rides recorded before 20 Nov (no `t_wall_ms` column) get all sections except the crash replay.
 
@@ -52,5 +53,7 @@ My Maps) into the ride folder, plus the confirmation rate and the share of jolts
 New app rides already contain both files; the script lets you re-run older rides or try other
 thresholds.
 
-`kotlin_tests/run.sh [RIDE_DIR]` compiles the app's `FusionEngine.kt` with edge-case tests (and, with
-a ride folder, a replay that prints the same events as `fusion.py`). Needs `kotlinc` and Java.
+`kotlin_tests/run.sh [RIDE_DIR ...]` compiles the app's `FusionEngine.kt` and `CrashRule.kt` with their
+tests (fusion edge cases; crash scenarios such as a drop in test mode, a shake, a pothole jolt and a crash
+at 30 km/h) and, for each ride folder given, replays it through both, printing the same results as
+`fusion.py` and `analyze_ride.py`. Needs `kotlinc` and Java.

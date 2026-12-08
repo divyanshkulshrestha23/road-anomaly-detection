@@ -34,6 +34,11 @@ class Profile(context: Context) {
             prefs.edit().putString("contacts_json", arr.toString()).apply()
         }
 
+    /** Crash test mode: the crash rule skips its speed check so a crash can be demonstrated standing still; SMS says TEST. */
+    var crashTestMode: Boolean
+        get() = prefs.getBoolean("crash_test_mode", false)
+        set(v) { prefs.edit().putBoolean("crash_test_mode", v).apply() }
+
     /** Setup is complete when the rider has a name and at least one contact. */
     val isComplete: Boolean get() = riderName.isNotBlank() && contacts.isNotEmpty()
 

@@ -52,6 +52,13 @@
             android:layout_height="wrap_content"
             android:text="Edit name and emergency contacts" />
 
+        <CheckBox
+            android:id="@+id/crashTestMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Crash test mode (for demos): crash detection works while standing still, and the SMS is marked TEST" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

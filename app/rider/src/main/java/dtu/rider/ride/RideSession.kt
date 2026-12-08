@@ -2,6 +2,7 @@ package dtu.rider.ride
 
 import android.content.Context
 import android.location.Location
+import dtu.rider.accident.CrashRule
 import dtu.rider.fusion.FusionEngine
 import java.io.BufferedWriter
 import java.io.File
@@ -25,6 +26,27 @@ class RideSession(val dir: File) {
     @Volatile var finished = false; private set
     private var lastFix: Location? = null
     private val confirmed = ArrayList<FusionEngine.Event>()
+
+    private val crashOut: BufferedWriter = BufferedWriter(FileWriter(File(dir, "crash_log.csv"))).apply {
+        write("t_ms,test_mode,peak_g,max_tilt_deg,tilt_ok,speed_before_kmh,speed_now_kmh,speed_ok,still_std,still_ok,ref_ok,outcome\n"); flush()
+    }
+
+    /** One row per impact evaluated by the crash rule (and rows for cancel / SMS). */
+    fun onCrashEvaluation(e: CrashRule.Evaluation) {
+        if (finished) return
+        fun f(v: Float?, k: Float = 1f) = v?.let { String.format(Locale.US, "%.2f", it * k) } ?: ""
+        val speedOk = if (e.speedSkipped) "skipped" else e.speedOk.toString()
+        crashLine("${e.impactMs},${e.testMode},${f(e.peakG)},${f(e.maxTiltDeg)},${e.tiltOk},${f(e.speedBeforeMps, 3.6f)},${f(e.speedNowMps, 3.6f)}," +
+            "$speedOk,${f(e.stillStd)},${e.stillOk},${e.refOk},${e.outcome}")
+    }
+
+    fun onCrashNote(tMs: Long, testMode: Boolean, outcome: String) {
+        if (!finished) crashLine("$tMs,$testMode,,,,,,,,,,${outcome.replace(",", ";")}")
+    }
+
+    private fun crashLine(line: String) {
+        try { crashOut.write(line + "\n"); crashOut.flush() } catch (_: java.io.IOException) { }
+    }
 
     private val eventsOut: BufferedWriter = BufferedWriter(FileWriter(File(dir, "fusion_events.csv"))).apply {
         write("t_ms,type,lat,lon,peak_g,severity,sightings,max_score,speed_mps\n")
@@ -58,6 +80,7 @@ class RideSession(val dir: File) {
     fun finish(context: Context, fusion: FusionEngine, moments: Int, locked: Boolean): RideSummary {
         finished = true
         try { eventsOut.close() } catch (_: java.io.IOException) { }
+        try { crashOut.close() } catch (_: java.io.IOException) { }
         writeKml(File(dir, "potholes.kml"))
         if (locked) RideStore.setLocked(dir, true)
         val s = RideSummary(

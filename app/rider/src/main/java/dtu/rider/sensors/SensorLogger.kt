@@ -29,7 +29,8 @@ import java.util.Locale
 class SensorLogger(private val context: Context) : SensorEventListener {
 
     interface Listener {
-        fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float) {}
+        /** [peakMag]: largest |a| (m/s^2) among all raw samples since the previous call; short impacts land here. */
+        fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float, peakMag: Float) {}
         fun onGps(tMs: Long, lat: Double, lon: Double, speedMps: Float?, accuracyM: Float?) {}
     }
 
@@ -42,6 +43,8 @@ class SensorLogger(private val context: Context) : SensorEventListener {
     // crash detector's timing and the CSV size match the design.
     private var lastAccelNs = 0L
     private val minAccelIntervalNs = 18_000_000L
+    private var skippedPeak = 0f      // max |a| of samples dropped by the throttle since the last kept one
+    private var lastFlushMs = 0L
     @Volatile var lastSpeedMps: Float? = null; private set
     @Volatile var lastLocation: Location? = null; private set
 
@@ -65,11 +68,19 @@ class SensorLogger(private val context: Context) : SensorEventListener {
     // because that combination produced bytecode the Android verifier rejected (VerifyError at startup).
     private val ioLock = java.util.concurrent.locks.ReentrantLock()
 
-    /** Writes under the lock; ignores writes that race with Stop recording closing the file. */
+    /**
+     * Writes under the lock; ignores writes that race with stopRecording closing the file. All files are
+     * flushed at least once a second, so a ride closed without End Ride loses at most ~1 s of data.
+     */
     private fun safeWrite(w: BufferedWriter, block: (BufferedWriter) -> Unit) {
         ioLock.lock()
         try {
             block(w)
+            val now = System.currentTimeMillis()
+            if (now - lastFlushMs >= 1000L) {
+                lastFlushMs = now
+                listOfNotNull(imuOut, gpsOut, detOut, vehOut).forEach { it.flush() }
+            }
         } catch (_: java.io.IOException) {
         } finally {
             ioLock.unlock()
@@ -115,7 +126,7 @@ class SensorLogger(private val context: Context) : SensorEventListener {
     /** Starts the CSV logs in [dir] (a ride folder from RideStore). */
     fun startRecording(dir: File): File {
         dir.mkdirs()
-        imuOut = BufferedWriter(FileWriter(File(dir, "imu.csv"))).apply { write("t_ns,t_wall_ms,ax,ay,az,gx,gy,gz\n") }
+        imuOut = BufferedWriter(FileWriter(File(dir, "imu.csv"))).apply { write("t_ns,t_wall_ms,ax,ay,az,gx,gy,gz,peak\n") }
         gpsOut = BufferedWriter(FileWriter(File(dir, "gps.csv"))).apply { write("t_ms,t_wall_ms,lat,lon,speed_mps,accuracy_m\n") }
         detOut = BufferedWriter(FileWriter(File(dir, "detections.csv"))).apply {
             write("t_ms,frame,inference_ms,class_id,label,score,left,top,right,bottom,img_w,img_h\n")
@@ -168,11 +179,17 @@ class SensorLogger(private val context: Context) : SensorEventListener {
         when (e.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> { gyro[0] = e.values[0]; gyro[1] = e.values[1]; gyro[2] = e.values[2] }
             Sensor.TYPE_ACCELEROMETER -> {
-                if (e.timestamp - lastAccelNs < minAccelIntervalNs) return
-                lastAccelNs = e.timestamp
                 val (ax, ay, az) = Triple(e.values[0], e.values[1], e.values[2])
-                listeners.forEach { it.onImu(e.timestamp, ax, ay, az, gyro[0], gyro[1], gyro[2]) }
-                imuOut?.let { w -> safeWrite(w) { it.write("${e.timestamp},${System.currentTimeMillis()},$ax,$ay,$az,${gyro[0]},${gyro[1]},${gyro[2]}\n") } }
+                val mag = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
+                if (e.timestamp - lastAccelNs < minAccelIntervalNs) {
+                    if (mag > skippedPeak) skippedPeak = mag
+                    return
+                }
+                lastAccelNs = e.timestamp
+                val peak = maxOf(mag, skippedPeak)
+                skippedPeak = 0f
+                listeners.forEach { it.onImu(e.timestamp, ax, ay, az, gyro[0], gyro[1], gyro[2], peak) }
+                imuOut?.let { w -> safeWrite(w) { it.write("${e.timestamp},${System.currentTimeMillis()},$ax,$ay,$az,${gyro[0]},${gyro[1]},${gyro[2]},$peak\n") } }
             }
         }
     }

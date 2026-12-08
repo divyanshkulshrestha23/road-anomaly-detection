@@ -39,8 +39,14 @@ Without a model the app still starts and shows a message; sensors and recording 
   with its approximate distance until GPS shows the rider has passed it.
 - **Vehicles (Module 3)**: COCO-pretrained detector on every 2nd frame; tracked with distance and
   time-to-collision; "VEHICLE AHEAD" for TTC < 3 s or closer than 5 m while closing.
-- **Crash (Module 4)**: multi-signal rule with a 20 s cancel countdown (tap the red banner to cancel),
-  then an SMS with a map link to every contact. Fusion adds "after hitting a pothole" when relevant.
+- **Crash (Module 4)**: an impact (> 2 g, including short spikes between logged samples) followed by
+  tilt (> 50° from the phone's position just before the impact, held 1 s), a GPS speed drop
+  (from >= 15 km/h to <= 5 km/h) and stillness. Then a 20 s cancel countdown (tap the red banner) and
+  an SMS with a map link to every contact; fusion adds "after hitting a pothole" when relevant.
+  Every impact is logged to `crash_log.csv` with which checks passed. **Crash test mode** (home screen)
+  skips the speed check for safe demos and marks the SMS TEST. The rule is plain Kotlin
+  (`accident/CrashRule.kt`), mirrored in `eval/analyze_ride.py` and tested in `eval/kotlin_tests/`.
+  Sensors start before the models load, so crash detection is on from the first second of a ride.
 - **Snap**: saves the exact analysed frame to **Pictures/RiderAssist/** (for distance calibration).
 - **Portrait or landscape**: follows the phone's rotation without restarting the camera.
 

@@ -15,7 +15,7 @@ Rider Assist runs on an Android phone mounted on a two-wheeler. Everything runs 
 | **Module 1: Potholes and cracks** | Boxes + "POTHOLE AHEAD" when a pothole is in your path. **New:** each pothole sighting is checked against the phone's motion sensor; if you feel the jolt, it is "confirmed" and put on a map of the ride. |
 | **Module 2: Road signs** | Shared model (potholes + signs). Green panel until you pass the sign. |
 | **Module 3: Vehicle distance** | Distance + time-to-collision, "VEHICLE AHEAD". **Not calibrated yet.** |
-| **Module 4: Accident detection** | Tilt + speed drop + stillness, 20 s cancel countdown, then SMS to all contacts. |
+| **Module 4: Accident detection** | Impact + tilt + speed drop + stillness, 20 s cancel countdown, then SMS to all contacts. Every impact is written to `crash_log.csv` with which checks passed. **Crash test mode** (home screen) skips the speed check so a crash can be shown standing still; the SMS then says TEST. |
 | **Rides** | Every ride saves the data and **photos of key moments** automatically: confirmed potholes, close vehicles, and the 15 s before a crash alert. No video, no Record button. |
 | **Snap** | Saves the exact frame the app sees (for distance calibration). |
 
@@ -24,7 +24,7 @@ Rider Assist runs on an Android phone mounted on a two-wheeler. Everything runs 
 1. Build and test the new version (section 8).
 2. A 10-minute ride to check FPS stays at 10 or more and the key-moment photos look right.
 3. Distance calibration photos with Snap (Module 3).
-4. Safe crash-rule test (bike laid down slowly while parked).
+4. Crash tests with **crash test mode** (section 8, step 5).
 5. Report and slides with results.
 
 ---
@@ -114,10 +114,35 @@ Go in this order. Note what you see at each step.
 - Keep the app on screen during the ride. Leaving the app (home button, a call) stops the camera until you come back.
 - Afterwards, check the photos: do the pothole photos actually show the pothole you hit? Do the vehicle photos show the close vehicle?
 - **Do not look at the screen while riding.** Check afterwards.
-- **No staged falls.** A safe crash test is laying the parked bike down slowly with a ride running; the countdown should start, and if you don't cancel, the SMS goes to the contacts (tell them first).
+- **No staged falls.** Crash testing is done in step 5 with crash test mode. **Crash test mode must be OFF** for this ride: we want zero crash countdowns here (that's our false-alarm figure).
+
+**Step 5: Crash tests (15 min, indoors, over a bed or sofa)**
+
+Tell your emergency contacts first: they will get SMS messages marked TEST.
+
+On the home screen, tick **Crash test mode**. A ⚠ line appears in the ready checks. Then Start Ride and **wait until the top bar shows "CRASH TEST MODE"** (it shows "crash: starting" for the first second).
+
+Hold the phone upright as if it were mounted, then:
+
+| # | Do this | Expected |
+|---|---|---|
+| A | Drop it about 1 m onto the bed. **Don't touch it** for 15 s. | Red countdown starts. Tap the red banner to cancel. |
+| B | Same drop, leave it for 30 s. | Countdown runs out; TEST SMS reaches all contacts; ride shows 🔒 kept. |
+| C | Shake the phone hard for 3 s, keep holding it. | Nothing. |
+| D | Drop it onto the bed and **pick it up straight away**. | Nothing. |
+| E | Put it down gently on a table and leave it. | Nothing (no impact). |
+
+End Ride and **Share data** for this ride. Then **untick crash test mode** and do one more ride:
+
+| # | Do this | Expected |
+|---|---|---|
+| F | Normal mode: drop it onto the bed and leave it 15 s. | Nothing: in normal mode a crash needs the bike to have been moving at 15 km/h or more. |
+
+Share data for that ride too. Note roughly the time you did each test (or do them about a minute apart) so we can match them to `crash_log.csv`.
 
 **Send Divyansh:**
 - FPS, road ms, veh ms, GPU/CPU and the phone model.
 - The ride summary numbers, especially "Potholes confirmed by a jolt".
-- **Share data** zip of each test ride (it includes the photos).
+- **Share data** zip of each test ride (it includes the photos and `crash_log.csv`).
+- For the crash tests: which tests (A-F) behaved as expected and which didn't.
 - If the app **crashes**: a crash report is saved to **Download/RiderAssist**; send it. Or connect by USB, open **Logcat**, filter `RiderAssist`, and send the red lines.

@@ -52,6 +52,9 @@ class HomeActivity : AppCompatActivity() {
         profile = Profile(this)
         b.startRide.setOnClickListener { onStartClicked() }
         b.editSetup.setOnClickListener { startActivity(Intent(this, SetupActivity::class.java)) }
+        b.crashTestMode.setOnCheckedChangeListener { _, on ->
+            if (profile.crashTestMode != on) { profile.crashTestMode = on; refresh() }
+        }
     }
 
     override fun onResume() {
@@ -85,9 +88,11 @@ class HomeActivity : AppCompatActivity() {
         checks += if ("detector.tflite" in assets) "✓ Road model" else "✗ Road model missing (assets/detector.tflite)"
         checks += if ("vehicle.tflite" in assets) "✓ Vehicle model" else "✗ Vehicle model missing (assets/vehicle.tflite)"
         checks += if ("distance_calib.json" in assets) "✓ Distance calibrated" else "• Distance not calibrated (distances are rough)"
+        if (profile.crashTestMode) checks += "⚠ Crash test mode is ON: speed check skipped, SMS marked TEST. Turn off for real riding."
         val free = RideStore.freeMb(this)
         checks += if (free >= 200) "✓ Storage: %.1f GB free".format(free / 1024f) else "⚠ Storage low (%d MB free)".format(free)
         b.checks.text = checks.joinToString("\n")
+        b.crashTestMode.isChecked = profile.crashTestMode
 
         val ready = profile.isComplete && Permissions.canRide(this)
         b.startRide.text = when {

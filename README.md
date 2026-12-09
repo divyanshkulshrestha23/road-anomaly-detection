@@ -23,7 +23,8 @@ All core inference runs on the device.
 - `app/`: Android app (Kotlin). One package per module, plus `pipeline/` and `alerts/`.
 - `eval/`: Python. Evaluation scripts and result tables.
 - `data/`: Not stored in git. See `data/README.md`.
-- `docs/`: Decision log and notes.
+- `docs/`: Decision log (`decisions.md`), Android setup and test guide (`team-setup-android.md`), and the
+  report context for the AI writing assistant (`report-context.md`).
 
 ## Setup
 

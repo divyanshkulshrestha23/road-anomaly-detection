@@ -178,7 +178,6 @@ class MainActivity : AppCompatActivity() {
                 Log.e(TAG, "Vehicle detector failed to load", t)
                 problems += "No vehicle model (assets/vehicle.tflite): ${t.message}"; null
             }
-            if (!distance.calibrated) problems += "Distance not calibrated (assets/distance_calib.json)"
             runOnUiThread {
                 if (isFinishing || isDestroyed || ending) { road?.close(); veh?.close(); return@runOnUiThread }
                 detector = road
@@ -377,9 +376,8 @@ class MainActivity : AppCompatActivity() {
         val elapsed = (tMs - session.startMs) / 1000
         val rec = "● RIDE %d:%02d · %d photos".format(elapsed / 60, elapsed % 60, moments.count)
         runOnUiThread {
-            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s | %s%s".format(
-                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, crashStatus, rec,
-                if (distance.calibrated) "" else " | dist uncalibrated")
+            binding.stats.text = "FPS %.1f | road %d ms | veh %d ms | %s | %s | %s | %s".format(
+                fpsEma, res.inferenceMs, res.vehicleMs, gpu, speedKmh, crashStatus, rec)
         }
     }
 

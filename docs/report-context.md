@@ -161,7 +161,10 @@ diagram; fusion timing diagram (sighting window, jolt, confirmation).
   and the box bottom's offset from the horizon; fused as the mean when they agree within 2×, otherwise the
   width estimate. Focal length and horizon are stored relative to the image's long side so one calibration
   works in portrait and landscape. Calibration uses Snap photos of vehicles at taped distances
-  (`eval/distance_calibrate.py`). **Not yet calibrated: `[TBD: calibration results]`.**
+  (`eval/distance_calibrate.py`). **Not calibrated for the submission: the app uses default values
+  (assumed vehicle widths, camera height 1.0 m, default focal length), so distances are rough
+  estimates. State this as a limitation; give no distance-accuracy figures.** `[TBD: only if calibration
+  photos arrive before submission]`
 - **Tracking:** alpha-beta filter (α = 0.4, β = 0.1) per vehicle track; matching by box overlap or nearby
   centre of similar size; closing speed clamped to ±25 m/s; TTC only after a track has 4 updates.
 - **Ego-vehicle filter:** the rider's own bike appeared as "motorcycle ~1 m" in 23% of vehicle detections
@@ -231,7 +234,7 @@ inference on-device; Kotlin–Python parity testing of the safety logic on recor
 ## 7. The Android app (Rider Assist)
 
 - **Home screen:** ready checks (emergency contacts; camera, precise location, SMS permissions; road model;
-  vehicle model; distance calibration; free storage), **Start Ride** button, crash test mode switch,
+  vehicle model; free storage), **Start Ride** button, crash test mode switch,
   lifetime totals (rides, km, pothole alerts, potholes confirmed by a jolt, vehicle warnings, road signs),
   and recent rides with key-moment photo thumbnails and Share data / Keep / Delete.
 - **Setup screen (required before the first ride):** rider name, 1–3 emergency contacts (validated
@@ -316,8 +319,9 @@ proxy for real occluders.
   fine-tuning from the pothole-only weights, larger input size.
 - Occlusion results use synthetic occlusion; a real occluded-sign test set would strengthen them.
 - Hospital and school sign results rest on 8 and 20 test boxes.
-- Vehicle model is COCO-pretrained: no auto-rickshaw class; distances depend on assumed widths and
-  calibration.
+- Vehicle distance is not calibrated for this submission (default camera values and assumed vehicle
+  widths), so distances and TTC are approximate and their accuracy was not measured. Calibration method
+  and script exist (Snap photos at taped distances). Vehicle model is COCO-pretrained: no auto-rickshaw class.
 - Crash rule cannot be validated on real crashes; validated with test mode, synthetic scenarios and
   false-alarm counts. GPS speed indoors or under poor reception can be wrong (indoors the phone reported
   up to 44 km/h with 20–50 m accuracy); the speed check depends on GPS.

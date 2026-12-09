@@ -21,7 +21,7 @@ Without a model the app still starts and shows a message; sensors and recording 
 
 ## What it does today
 
-- **Home screen**: ready checks (contacts, permissions, models, calibration, storage), **Start Ride**,
+- **Home screen**: ready checks (contacts, permissions, models, storage), **Start Ride**,
   lifetime totals, and the last rides with key-moment photos, Share data / Keep / Delete.
 - **Setup (required before the first ride)**: rider name, 1-3 emergency contacts, test SMS, and an
   explanation of each permission.

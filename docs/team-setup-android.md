@@ -94,7 +94,7 @@ Go in this order. Note what you see at each step.
 **Step 1: Setup and home screen (desk, 5 min)**
 - On first launch the **setup screen** opens by itself. Enter your name and 1-3 contacts (use your own number as one of them).
 - Tap **Grant permissions** and allow camera, location and SMS. Tap **Send test SMS to contacts**: every contact should get "TEST from Rider Assist for <name>".
-- Tap **Save and continue**. The home screen should show ticks for contacts, permissions, both models and storage ("Distance not calibrated" is expected).
+- Tap **Save and continue**. The home screen should show ticks for contacts, permissions, both models and storage.
 - Tap **Edit name and emergency contacts**: your details should be filled in.
 
 **Step 2: Short test ride at the desk (5 min)**

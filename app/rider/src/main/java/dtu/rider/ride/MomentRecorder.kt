@@ -99,14 +99,15 @@ class MomentRecorder(
         save(c, Kind.POTHOLE, "pothole_${e.severity ?: "unknown"}", detail, e.lat ?: c.lat, e.lon ?: c.lon)
     }
 
-    /** Crash countdown started: save the last ~15 s of frames (once per 30 s at most). */
+    /** Crash countdown started: save the last ~15 s of frames (frames already saved for an earlier countdown are not repeated). */
     @Synchronized
     fun onCrash(tMs: Long, detail: String) {
-        if (closed || tMs - lastCrashMs < 30_000L) return
+        if (closed || tMs - lastCrashMs < 5_000L) return
+        val since = lastCrashMs
         lastCrashMs = tMs
-        history.forEachIndexed { i, f ->
+        history.filter { it.tMs > since }.forEachIndexed { i, f ->
             val secs = (tMs - f.tMs) / 1000
-            save(f, Kind.CRASH, "crash_%02d_minus%02ds".format(i, secs), "$detail; ${secs}s before alert")
+            save(f, Kind.CRASH, "crash_%02d_minus%02ds".format(i, secs), "$detail; ${secs}s before countdown")
         }
     }
 

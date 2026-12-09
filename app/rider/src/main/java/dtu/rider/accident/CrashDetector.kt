@@ -14,6 +14,7 @@ class CrashDetector(
     val rule = CrashRule(testMode = testMode, listener = listener, onEvaluation = onEvaluation)
     val state get() = rule.state
     val ready get() = rule.ready
+    val confirmMs get() = rule.confirmMs
 
     override fun onImu(tNs: Long, ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float, peakMag: Float) =
         rule.onImu(System.currentTimeMillis(), ax, ay, az, peakMag)

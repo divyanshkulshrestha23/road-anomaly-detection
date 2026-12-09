@@ -120,13 +120,13 @@ Go in this order. Note what you see at each step.
 
 Tell your emergency contacts first: they will get SMS messages marked TEST.
 
-On the home screen, tick **Crash test mode**. A ⚠ line appears in the ready checks. Then Start Ride and **wait until the top bar shows "CRASH TEST MODE"** (it shows "crash: starting" for the first second).
+On the home screen, tick **Crash test mode**. A ⚠ line appears in the ready checks. Then Start Ride and **wait until the top bar shows "CRASH TEST MODE"** (it shows "crash: starting" for the first second; the camera view may take a few seconds longer while the models load, but crash detection is already on).
 
 Hold the phone upright as if it were mounted, then:
 
 | # | Do this | Expected |
 |---|---|---|
-| A | Drop it about 1 m onto the bed. **Don't touch it** for 15 s. | Red countdown starts. Tap the red banner to cancel. |
+| A | Drop it about 1 m onto the bed. **Don't touch it** for 15 s. | A big red **CRASH DETECTED** box appears, counts down from 20 and beeps. Tap it to cancel: "Crash alert cancelled". |
 | B | Same drop, leave it for 30 s. | Countdown runs out; TEST SMS reaches all contacts; ride shows 🔒 kept. |
 | C | Shake the phone hard for 3 s, keep holding it. | Nothing. |
 | D | Drop it onto the bed and **pick it up straight away**. | Nothing. |

@@ -57,8 +57,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var cameraExecutor: ExecutorService
-    private var detector: YoloTfliteDetector? = null
-    private var vehicleDetector: YoloTfliteDetector? = null
+    @Volatile private var detector: YoloTfliteDetector? = null
+    @Volatile private var vehicleDetector: YoloTfliteDetector? = null
     private lateinit var distance: DistanceEstimator
     private lateinit var tracker: VehicleTracker
     private val collision = CollisionWarning()
@@ -68,7 +68,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var frameErrorShown = false
     private val signBoard = SignBoard()
     private lateinit var sms: EmergencySms
-    private var scheduler: FrameScheduler? = null
+    @Volatile private var scheduler: FrameScheduler? = null
     private val potholeWarning = PotholeWarning()
     private lateinit var alerts: AlertManager
     private lateinit var sensors: SensorLogger
@@ -126,11 +126,11 @@ class MainActivity : AppCompatActivity() {
                 Log.i(TAG, "Crash detector: $state $msg")
                 when (state) {
                     CrashRule.State.CONFIRMING -> {
-                        alerts.post(Alert(AlertLevel.CRASH, (if (testMode) "TEST: " else "") + msg, "crash_$state"))
+                        showCountdown()
                         moments.onCrash(System.currentTimeMillis(), "crash check: $msg")
                     }
-                    CrashRule.State.ALERT -> onCrashAlert()
-                    else -> Unit
+                    CrashRule.State.ALERT -> { hideCountdown(); onCrashAlert() }
+                    else -> hideCountdown()
                 }
             }
         }, onEvaluation = { e -> session.onCrashEvaluation(e) }, testMode = testMode)
@@ -144,8 +144,12 @@ class MainActivity : AppCompatActivity() {
                 sensors.lastLocation?.let { session.onLocation(it) }
             }
         })
-        binding.alert.setOnClickListener {
-            if (crash.cancel()) session.onCrashNote(System.currentTimeMillis(), testMode, "cancelled by rider")
+        binding.crashCancel.setOnClickListener {
+            if (crash.cancel()) {
+                session.onCrashNote(System.currentTimeMillis(), testMode, "cancelled by rider")
+                Toast.makeText(this, "Crash alert cancelled", Toast.LENGTH_SHORT).show()
+            }
+            hideCountdown()
         }
         // Start the sensors before the models load (~8 s on a Galaxy S23 FE), so crash detection
         // and the logs run from the first second of the ride.
@@ -159,28 +163,61 @@ class MainActivity : AppCompatActivity() {
         distance = DistanceEstimator(this)
         tracker = VehicleTracker(distance)
 
-        val problems = mutableListOf<String>()
-        try {
-            detector = YoloTfliteDetector(this)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Road detector failed to load", t)
-            problems += "No road model (assets/detector.tflite): ${t.message}"
+        // Load the models in the background (~6-8 s on a Galaxy S23 FE). Sensor and GPS callbacks arrive
+        // on the main thread, so loading there would leave crash detection blind for those seconds.
+        binding.stats.text = "Loading models... crash detection is already on"
+        cameraExecutor.execute {
+            val problems = mutableListOf<String>()
+            val road = try { YoloTfliteDetector(this) } catch (t: Throwable) {
+                Log.e(TAG, "Road detector failed to load", t)
+                problems += "No road model (assets/detector.tflite): ${t.message}"; null
+            }
+            val veh = try {
+                YoloTfliteDetector(this, modelAsset = "vehicle.tflite", labelsAsset = "vehicle_labels.txt", scoreThreshold = 0.4f)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Vehicle detector failed to load", t)
+                problems += "No vehicle model (assets/vehicle.tflite): ${t.message}"; null
+            }
+            if (!distance.calibrated) problems += "Distance not calibrated (assets/distance_calib.json)"
+            runOnUiThread {
+                if (isFinishing || isDestroyed || ending) { road?.close(); veh?.close(); return@runOnUiThread }
+                detector = road
+                vehicleDetector = veh
+                if (road != null || veh != null) scheduler = FrameScheduler(road, veh)
+                binding.stats.text = if (problems.isNotEmpty()) problems.joinToString("\n") else "Models loaded"
+                startCamera()
+            }
         }
-        try {
-            vehicleDetector = YoloTfliteDetector(this, modelAsset = "vehicle.tflite", labelsAsset = "vehicle_labels.txt", scoreThreshold = 0.4f)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Vehicle detector failed to load", t)
-            problems += "No vehicle model (assets/vehicle.tflite): ${t.message}"
-        }
-        if (detector != null || vehicleDetector != null) scheduler = FrameScheduler(detector, vehicleDetector)
-        if (!distance.calibrated) problems += "Distance not calibrated (assets/distance_calib.json)"
-        if (problems.isNotEmpty()) binding.stats.text = problems.joinToString("\n")
-
-        startCamera()
     }
 
     private fun currentFix(): FusionEngine.Fix? = sensors.freshLocation()?.let {
         FusionEngine.Fix(it.latitude, it.longitude, if (it.hasSpeed()) it.speed else null)
+    }
+
+    // Crash countdown: a big banner that stays up, counts down and beeps every second until the
+    // rider cancels or the SMS goes out. (Before 9 Dec it was a normal alert that vanished after 2 s.)
+    private var countdownEndMs = 0L
+    private val countdownTone = try { android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, 100) } catch (_: Throwable) { null }
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            val left = ((countdownEndMs - System.currentTimeMillis() + 999) / 1000).coerceAtLeast(0)
+            binding.crashCancel.text = (if (testMode) "TEST: " else "") +
+                "CRASH DETECTED\nSMS to your contacts in $left s\n\nTAP HERE TO CANCEL"
+            countdownTone?.startTone(android.media.ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 400)
+            if (binding.crashCancel.visibility == View.VISIBLE) main.postDelayed(this, 1000)
+        }
+    }
+
+    private fun showCountdown() {
+        countdownEndMs = System.currentTimeMillis() + crash.confirmMs
+        binding.crashCancel.visibility = View.VISIBLE
+        main.removeCallbacks(countdownTick)
+        countdownTick.run()
+    }
+
+    private fun hideCountdown() {
+        main.removeCallbacks(countdownTick)
+        binding.crashCancel.visibility = View.GONE
     }
 
     private fun onCrashAlert() {
@@ -407,6 +444,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(countdownTick)
+        countdownTone?.release()
         // If the ride was not ended with the button (app closed, system kill), still save what we have.
         if (::session.isInitialized && !completed) {
             ending = true

@@ -69,4 +69,20 @@
         android:backgroundTint="#D32F2F"
         android:textColor="#FFF"
         android:text="End Ride" />
+
+    <!-- Crash countdown: stays on screen for the whole countdown; tapping anywhere on it cancels. -->
+    <Button
+        android:id="@+id/crashCancel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_margin="24dp"
+        android:minHeight="220dp"
+        android:padding="16dp"
+        android:backgroundTint="#D32F2F"
+        android:textColor="#FFF"
+        android:textSize="26sp"
+        android:textStyle="bold"
+        android:textAllCaps="false"
+        android:visibility="gone" />
 </FrameLayout>

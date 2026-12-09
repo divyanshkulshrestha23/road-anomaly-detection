@@ -28,7 +28,7 @@ class CrashRule(
     private val stillStd: Float = 0.6f,            // m/s^2
     private val stillMs: Long = 3000L,
     private val evalWindowMs: Long = 10_000L,
-    private val confirmMs: Long = 20_000L,
+    val confirmMs: Long = 20_000L,
     private val refFromMs: Long = 2000L,
     private val refToMs: Long = 300L,
     var testMode: Boolean = false,

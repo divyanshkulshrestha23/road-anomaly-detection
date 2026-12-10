@@ -37,11 +37,11 @@ class CrashRule:
 
     def __init__(self, impact_g=2.0, tilt_deg=50.0, tilt_hold_ms=1000, min_speed_before=4.2,
                  max_speed_after=1.5, still_std=0.6, still_ms=3000, eval_window_ms=10_000, confirm_ms=20_000,
-                 ref_from_ms=2000, ref_to_ms=300, test_mode=False):
+                 ref_from_ms=2000, ref_to_ms=300, max_gps_accuracy_m=25.0, test_mode=False):
         self.p = dict(impact_g=impact_g, tilt_deg=tilt_deg, tilt_hold_ms=tilt_hold_ms, min_speed_before=min_speed_before,
                       max_speed_after=max_speed_after, still_std=still_std, still_ms=still_ms,
                       eval_window_ms=eval_window_ms, confirm_ms=confirm_ms, ref_from_ms=ref_from_ms, ref_to_ms=ref_to_ms,
-                      test_mode=test_mode)
+                      max_gps_accuracy_m=max_gps_accuracy_m, test_mode=test_mode)
         self.state = "IDLE"
         self.g = None
         self.g_hist: deque = deque()
@@ -50,8 +50,10 @@ class CrashRule:
         self.events: list[dict] = []
         self.cur: dict | None = None
 
-    def on_gps(self, t_ms: int, speed: float | None):
+    def on_gps(self, t_ms: int, speed: float | None, accuracy: float | None = None):
         if speed is None or math.isnan(speed):
+            return
+        if accuracy is not None and not math.isnan(accuracy) and accuracy > self.p["max_gps_accuracy_m"]:
             return
         self.speeds.append((t_ms, speed))
         while self.speeds and t_ms - self.speeds[0][0] > 15_000:
@@ -136,11 +138,12 @@ def replay_crash(imu: pd.DataFrame, gps: pd.DataFrame | None, **params) -> Crash
         skipped = 0.0
         ev.append(("imu", int(r.t_wall_ms), r.ax, r.ay, r.az, peak))
     if gps is not None and "t_wall_ms" in gps:
-        ev += [("gps", int(r.t_wall_ms), r.speed_mps) for r in gps.itertuples()]
+        has_acc = "accuracy_m" in gps.columns
+        ev += [("gps", int(r.t_wall_ms), r.speed_mps, float(r.accuracy_m) if has_acc else None) for r in gps.itertuples()]
     ev.sort(key=lambda e: (e[1], e[0] == "imu"))
     for e in ev:
         if e[0] == "gps":
-            rule.on_gps(e[1], e[2])
+            rule.on_gps(e[1], e[2], e[3])
         else:
             rule.on_imu(e[1], e[2], e[3], e[4], e[5])
     if rule.cur is not None:

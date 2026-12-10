@@ -16,7 +16,10 @@ fun main(args: Array<String>) {
     val gps = rows(File(dir, "gps.csv"))
     val events = mutableListOf<Triple<Long, Int, () -> Unit>>()
     val evals = mutableListOf<CrashRule.Evaluation>()
-    val rule = CrashRule(testMode = test, onEvaluation = { evals += it })
+    lateinit var rule: CrashRule
+    // Like the app: after an alert (SMS), go back to watching.
+    rule = CrashRule(testMode = test, onEvaluation = { evals += it },
+        listener = { st, _ -> if (st == CrashRule.State.ALERT) rule.reset() })
     var last = -1L; var skipped = 0f
     for (r in imu) {
         val t = r.getValue("t_ns").toLong()
@@ -30,7 +33,8 @@ fun main(args: Array<String>) {
     }
     for (r in gps) {
         val w = r.getValue("t_wall_ms").toLong(); val s = r["speed_mps"]?.toFloatOrNull()
-        events += Triple(w, 0) { rule.onGps(w, s) }
+        val acc = r["accuracy_m"]?.toFloatOrNull()
+        events += Triple(w, 0) { rule.onGps(w, s, acc) }
     }
     events.sortedWith(compareBy({ it.first }, { it.second })).forEach { it.third() }
     val t0 = imu.firstOrNull()?.get("t_wall_ms")?.toLong() ?: 0L

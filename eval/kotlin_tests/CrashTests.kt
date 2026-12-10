@@ -12,10 +12,11 @@ private class Sim(test: Boolean) {
     val rule = CrashRule(testMode = test, onEvaluation = { evals += it }, listener = { s, _ -> states += s })
     var t = 1_000_000L
     var speed: Float? = null
+    var accuracy: Float? = 5f
     private var nextGps = t
     fun step(ax: Float, ay: Float, az: Float, peak: Float? = null) {
         t += 20
-        if (t >= nextGps) { rule.onGps(t, speed); nextGps = t + 1000 }
+        if (t >= nextGps) { rule.onGps(t, speed, accuracy); nextGps = t + 1000 }
         if (peak != null) rule.onImu(t, ax, ay, az, peak) else rule.onImu(t, ax, ay, az)
     }
     /** Holds a gravity direction (angle from +y towards +z, degrees) with some noise for [ms]. */
@@ -83,6 +84,11 @@ fun main() {
         check("cancel during countdown", rule.cancel() && rule.state == CrashRule.State.IDLE)
         hold(90.0, 2000); impact(4f); hold(0.0, 25000, noise = 0.02f)
         check("second impact after cancel, then countdown runs out -> ALERT", rule.state == CrashRule.State.ALERT)
+    }
+    // 11. Indoors with bad GPS (9 Dec): fake 30 km/h then 3 km/h at 40 m accuracy, phone dropped -> no alert.
+    Sim(test = false).apply {
+        accuracy = 40f; speed = 8.3f; hold(0.0, 5000); impact(4f); speed = 0.8f; hold(90.0, 12000, noise = 0.02f)
+        check("normal mode: drop indoors with inaccurate GPS speeds -> no alert (${outcome()})", outcome() == "no alert: failed speed")
     }
     // 10. Ready flag only after ~1 s of data.
     Sim(test = false).apply {

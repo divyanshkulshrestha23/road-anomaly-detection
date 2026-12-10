@@ -12,7 +12,9 @@ import kotlin.math.sqrt
  *     tilt   : gravity direction moved > [tiltDeg] away from where it was just BEFORE the impact
  *              (average of the 2.0 s .. 0.3 s before), held for [tiltHoldMs]. Works for any mounting.
  *     speed  : GPS speed was >= [minSpeedBeforeMps] in the 5 s before, now <= [maxSpeedAfterMps]
- *              (skipped in [testMode], so crashes can be demonstrated safely while standing still)
+ *              (skipped in [testMode], so crashes can be demonstrated safely while standing still).
+ *              Only GPS fixes with accuracy <= [maxGpsAccuracyM] count: indoors, fixes 34-104 m off
+ *              reported speeds up to 38 km/h and made phone drops look like crashes at speed.
  *     still  : >= [stillMs] after the impact, |a| std-dev < [stillStd] over the last [stillMs]
  *   -> CONFIRMING (countdown [confirmMs], rider can cancel) -> ALERT
  *
@@ -31,6 +33,7 @@ class CrashRule(
     val confirmMs: Long = 20_000L,
     private val refFromMs: Long = 2000L,
     private val refToMs: Long = 300L,
+    private val maxGpsAccuracyM: Float = 25f,     // speeds from worse fixes are ignored (indoors: fake 15-38 km/h at 34-104 m)
     var testMode: Boolean = false,
     private val listener: (State, String) -> Unit = { _, _ -> },
     private val onEvaluation: (Evaluation) -> Unit = {},
@@ -66,8 +69,9 @@ class CrashRule(
     /** True once ~1 s of motion data is in, i.e. a "before" reference exists for an impact. Safe to read from any thread. */
     @Volatile var ready = false; private set
 
-    fun onGps(tMs: Long, speedMps: Float?) {
+    fun onGps(tMs: Long, speedMps: Float?, accuracyM: Float? = null) {
         if (speedMps == null || speedMps.isNaN()) return
+        if (accuracyM != null && accuracyM > maxGpsAccuracyM) return
         speeds.addLast(tMs to speedMps)
         while (speeds.isNotEmpty() && tMs - speeds.first().first > 15_000) speeds.removeFirst()
     }

@@ -20,7 +20,7 @@ class CrashDetector(
         rule.onImu(System.currentTimeMillis(), ax, ay, az, peakMag)
 
     override fun onGps(tMs: Long, lat: Double, lon: Double, speedMps: Float?, accuracyM: Float?) =
-        rule.onGps(System.currentTimeMillis(), speedMps)
+        rule.onGps(System.currentTimeMillis(), speedMps, accuracyM)
 
     fun cancel() = rule.cancel()
     fun reset() = rule.reset()

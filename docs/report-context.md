@@ -181,6 +181,8 @@ A rule, not a learned model (no crash data can be collected safely). An impact a
      low-passed gravity vector 2.0–0.3 s before), held for **1 s**. Using the pre-impact orientation makes
      the rule independent of how the phone is mounted.
    - **Speed drop:** GPS speed ≥ **15 km/h** (4.2 m/s) in the 5 s before, ≤ **5 km/h** (1.5 m/s) now.
+     Only GPS fixes with reported accuracy ≤ **25 m** are used (indoors, inaccurate fixes produced fake
+     speeds of 15–38 km/h; see section 8.5).
    - **Stillness:** at least 3 s after the impact, the standard deviation of acceleration magnitude over the
      last 3 s < **0.6 m/s²**.
 3. Then a **20 s countdown**: a large red banner with the seconds left, beeping every second; tapping it
@@ -310,6 +312,16 @@ proxy for real occluders.
   started the countdown and sent the TEST SMS; 4 correctly gave no alert (2 tilt not reached, 1 not still,
   1 neither). The app's crash log matched the offline replay exactly. `[TBD: mapping to tests A–F and
   the re-test after the countdown fix]`.
+- Indoor test 9 Dec 2026 (**normal mode**, 3 min, phone repeatedly dropped onto a bed in a room; 10 impacts,
+  11.6–13.9 g): the persistent countdown banner worked (counted down with beeps; one countdown was
+  cancelled by tapping, one ran out and the SMS reached all three contacts). But these two countdowns were
+  **false alarms**: indoor GPS fixes were 29–104 m inaccurate (median 39 m) and reported speeds of up to
+  38 km/h, so the speed check passed. Fix: ignore speeds from fixes worse than 25 m (all fake-speed fixes
+  were ≥ 34 m; outdoors the median accuracy was 2 m). Replaying the recorded ride through the fixed rule:
+  0 countdowns in normal mode, 5 in test mode; Kotlin and Python replays agree. Trade-off to state: a real
+  crash in very poor GPS (tunnels, dense high-rises) would not alert.
+- Same 9 Dec session, performance over 174 s: **10.6 FPS**, road model median 53 ms, 95th percentile 70 ms
+  (indoors at night; consistent with the 22 Nov ride).
 - Real riding in normal mode: 22 Nov ride had no impacts above 2 g, so no false alarms.
   `[TBD: false alarms per hour on the new real ride]`.
 
@@ -323,8 +335,8 @@ proxy for real occluders.
   widths), so distances and TTC are approximate and their accuracy was not measured. Calibration method
   and script exist (Snap photos at taped distances). Vehicle model is COCO-pretrained: no auto-rickshaw class.
 - Crash rule cannot be validated on real crashes; validated with test mode, synthetic scenarios and
-  false-alarm counts. GPS speed indoors or under poor reception can be wrong (indoors the phone reported
-  up to 44 km/h with 20–50 m accuracy); the speed check depends on GPS.
+  false-alarm counts. The speed check depends on GPS: inaccurate fixes (> 25 m) are ignored, so a crash
+  where GPS is very poor will not alert.
 - FP32 models (10.7 MB each); INT8 not used because of accuracy loss in the tested export.
 - Rides are foreground only (leaving the app stops the camera); one test phone model.
 - Single-ride fusion statistics so far; needs more riding for reliable rates.
@@ -352,6 +364,8 @@ proxy for real occluders.
     background model loading, per-second flushing, and a per-impact crash log.
 11. The crash countdown banner disappeared after 2 s, so riders could not cancel → persistent countdown
     banner with seconds left and beeps.
+13. Indoor GPS reported fake speeds (up to 38 km/h at 29–104 m accuracy), which let phone drops pass the
+    crash speed check and send real SMS → speeds from fixes worse than 25 m are ignored.
 12. Continuous ride video heated the phone and used storage → key-moment photos.
 
 ## 11. References (verify each before use; add page numbers/DOIs from the source)

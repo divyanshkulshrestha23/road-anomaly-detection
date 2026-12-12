@@ -24,3 +24,6 @@ app/rider/build/
 app/build/
 app/.idea/
 app/gradle/wrapper/gradle-wrapper.jar
+
+# Private notes (kept locally, not published)
+docs/report-context.md

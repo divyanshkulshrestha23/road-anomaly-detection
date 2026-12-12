@@ -22,7 +22,8 @@ pip install -r requirements.txt
 - `configs/signs_map.yaml`: source sign class -> our sign group
 - `colab_train_pothole.ipynb`: Colab notebook (backup) for Module 1 training, evaluation and TFLite export
 - `train.py`: local training entry point (stub; use the Colab notebook for now)
-- `export_tflite.py`: export trained weights to TFLite (stub)
+- `export_tflite.py`: export trained weights to LiteRT (FP32), with labels and model info
+- `kaggle_export.ipynb`: Kaggle notebook (CPU) that exports a finished training run to LiteRT
 
 ## Training on Kaggle (primary)
 
@@ -38,4 +39,4 @@ Outputs go to `MyDrive/road-anomaly/` on Google Drive.
 
 ## Status
 
-Stage 1 (pothole classes) ready to train. Sign classes will be added once a sign dataset is chosen.
+Done. `pothole_v1` (4 road-damage classes) and `shared_v1` (4 road-damage + 5 sign classes, used in the app) are trained and exported; results are in `eval/results/`.

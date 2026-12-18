@@ -1,7 +1,6 @@
 # Rider Assist: Autonomous Road Anomaly Detection for Two-Wheelers
 
-B.Tech project, Electronics & Communication Engineering, Delhi Technological University (2026).
-Team: Divyansh Kulshrestha, Harsh Vats, Daksh Kawatra. Supervisor: Prof. S. Indu.
+B.Tech project, Electronics & Communication Engineering, Delhi Technological University (2026). Supervisor: Prof. S. Indu.
 
 Rider Assist is an Android app that turns a handlebar-mounted phone into a basic driver-assistance
 and accident-alert system for motorcycles and scooters. Everything runs on the phone: no server,
